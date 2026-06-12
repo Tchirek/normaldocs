@@ -1,0 +1,23 @@
+[
+  {
+    "AllowedOrigins": [
+      "https://sicnu.docs.tchirek.top",
+      "http://localhost:5173"
+    ],
+    "AllowedMethods": [
+      "GET",
+      "HEAD",
+      "PUT"
+    ],
+    "AllowedHeaders": [
+      "content-type",
+      "content-length",
+      "x-amz-content-sha256",
+      "x-amz-date"
+    ],
+    "ExposeHeaders": [
+      "etag"
+    ],
+    "MaxAgeSeconds": 600
+  }
+]

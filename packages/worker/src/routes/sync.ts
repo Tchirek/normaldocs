@@ -1,0 +1,165 @@
+import { Hono } from 'hono';
+import type { DocumentRow, Env, Variables } from '../types';
+import { normalizeTags } from '../lib/documents';
+import { presignedGet } from '../lib/r2';
+import { emitRuntimeEvent, latestRuntimeEvent } from '../lib/runtime';
+import { randomToken, requireDaemon } from '../lib/security';
+import { numberField, readJsonRecord, stringArrayField, stringField } from '../lib/validation';
+
+export const syncRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+syncRoute.get('/stream', async (c) => {
+  const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
+  if (unauthorized) return unauthorized;
+  const stream = new ReadableStream({
+    async start(controller) {
+      const encoder = new TextEncoder();
+      const send = (event: string, data: string) => {
+        controller.enqueue(encoder.encode(`event: ${event}\ndata: ${data}\n\n`));
+      };
+      send('hello', await latestRuntimeEvent(c.env));
+      const timer = setInterval(() => send('heartbeat', JSON.stringify({ now: Date.now() })), 20_000);
+      c.req.raw.signal.addEventListener('abort', () => {
+        clearInterval(timer);
+        controller.close();
+      }, { once: true });
+    }
+  });
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Connection': 'keep-alive'
+    }
+  });
+});
+
+syncRoute.post('/claim', async (c) => {
+  const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
+  if (unauthorized) return unauthorized;
+  const body = await readJsonRecord(c.req.raw);
+  const deviceId = stringField(body, 'deviceId', 2, 120);
+  const limit = Math.max(1, Math.min(Number(body.limit || 1), 4));
+  const now = Date.now();
+  const leaseMs = 10 * 60 * 1000;
+  const candidates = await c.env.DB.prepare(
+    `SELECT * FROM documents
+     WHERE status IN ('pending', 'failed')
+       AND (claim_expires_at IS NULL OR claim_expires_at < ?)
+     ORDER BY uploaded_at ASC
+     LIMIT ?`
+  ).bind(now, limit).all<DocumentRow>();
+
+  const items: Array<Record<string, unknown>> = [];
+  for (const row of candidates.results || []) {
+    const claimToken = await randomToken(24);
+    const result = await c.env.DB.prepare(
+      `UPDATE documents
+       SET status = 'processing',
+           claim_device_id = ?,
+           claim_token = ?,
+           claim_expires_at = ?,
+           error_message = NULL
+       WHERE id = ?
+         AND status IN ('pending', 'failed')
+         AND (claim_expires_at IS NULL OR claim_expires_at < ?)`
+    ).bind(deviceId, claimToken, now + leaseMs, row.id, now).run();
+    if ((result.meta.changes || 0) > 0) {
+      items.push({
+        id: row.id,
+        filename: row.filename,
+        mimeType: row.mime_type,
+        sizeBytes: row.size_bytes,
+        r2KeyOriginal: row.r2_key_original,
+        claimToken
+      });
+    }
+  }
+  return c.json({ items });
+});
+
+syncRoute.get('/download/:id', async (c) => {
+  const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
+  if (unauthorized) return unauthorized;
+  const id = c.req.param('id');
+  const claimToken = c.req.query('claimToken') || '';
+  const row = await c.env.DB.prepare(
+    `SELECT * FROM documents WHERE id = ? AND claim_token = ? AND claim_expires_at > ?`
+  ).bind(id, claimToken, Date.now()).first<DocumentRow>();
+  if (!row) return c.json({ error: 'claim_not_found' }, 404);
+  return c.redirect(await presignedGet(c.env, row.r2_key_original, 300), 302);
+});
+
+syncRoute.post('/confirm', async (c) => {
+  const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
+  if (unauthorized) return unauthorized;
+  const body = await readJsonRecord(c.req.raw);
+  const documentId = stringField(body, 'documentId', 6, 80);
+  const deviceId = stringField(body, 'deviceId', 2, 120);
+  const claimToken = stringField(body, 'claimToken', 10, 200);
+  const pageCount = Math.trunc(numberField(body, 'pageCount', 1, 10_000));
+  const aspectRatio = numberField(body, 'aspectRatio', 0.05, 20);
+  const r2KeyThumb = stringField(body, 'r2KeyThumb', 1, 400);
+  const r2KeyWebPrefix = stringField(body, 'r2KeyWebPrefix', 1, 400).replace(/\/+$/, '');
+  const blurUpBase64 = stringField(body, 'blurUpBase64', 1, 2800);
+  const textSummary = typeof body.textSummary === 'string' ? body.textSummary.slice(0, 20_000) : '';
+  const folderId = typeof body.folderId === 'string' ? body.folderId.slice(0, 80) : null;
+  const tags = normalizeTags(stringArrayField(body, 'tags'));
+  const r2KeyPdf = typeof body.r2KeyPdf === 'string' && body.r2KeyPdf.length > 0 ? body.r2KeyPdf.slice(0, 400) : null;
+  const now = Date.now();
+  const result = await c.env.DB.prepare(
+    `UPDATE documents
+     SET status = 'ready',
+         page_count = ?,
+         aspect_ratio = ?,
+         r2_key_thumb = ?,
+         r2_key_web_prefix = ?,
+         r2_key_pdf = ?,
+         blur_up_base64 = ?,
+         text_summary = ?,
+         folder_id = ?,
+         tags = ?,
+         processed_at = ?,
+         error_message = NULL,
+         claim_device_id = NULL,
+         claim_token = NULL,
+         claim_expires_at = NULL
+     WHERE id = ?
+       AND claim_device_id = ?
+       AND claim_token = ?
+       AND claim_expires_at > ?`
+  ).bind(pageCount, aspectRatio, r2KeyThumb, r2KeyWebPrefix, r2KeyPdf, blurUpBase64, textSummary, folderId, tags, now, documentId, deviceId, claimToken, now).run();
+  if ((result.meta.changes || 0) === 0) return c.json({ error: 'claim_not_current' }, 409);
+
+  const doc = await c.env.DB.prepare('SELECT filename FROM documents WHERE id = ?').bind(documentId).first<{ filename: string }>();
+  await c.env.DB.prepare('DELETE FROM document_fts WHERE document_id = ?').bind(documentId).run();
+  await c.env.DB.prepare(
+    `INSERT INTO document_fts(document_id, filename, text_summary, tags) VALUES (?, ?, ?, ?)`
+  ).bind(documentId, doc?.filename || '', textSummary, tags || '').run();
+  await emitRuntimeEvent(c.env, 'document:ready', { documentId });
+  return c.json({ ok: true });
+});
+
+syncRoute.post('/fail', async (c) => {
+  const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
+  if (unauthorized) return unauthorized;
+  const body = await readJsonRecord(c.req.raw);
+  const documentId = stringField(body, 'documentId', 6, 80);
+  const deviceId = stringField(body, 'deviceId', 2, 120);
+  const claimToken = stringField(body, 'claimToken', 10, 200);
+  const message = stringField(body, 'message', 1, 500);
+  const result = await c.env.DB.prepare(
+    `UPDATE documents
+     SET status = 'failed',
+         error_message = ?,
+         claim_device_id = NULL,
+         claim_token = NULL,
+         claim_expires_at = NULL
+     WHERE id = ?
+       AND claim_device_id = ?
+       AND claim_token = ?`
+  ).bind(message, documentId, deviceId, claimToken).run();
+  if ((result.meta.changes || 0) === 0) return c.json({ error: 'claim_not_current' }, 409);
+  await emitRuntimeEvent(c.env, 'document:failed', { documentId });
+  return c.json({ ok: true });
+});

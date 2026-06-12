@@ -1,0 +1,39 @@
+name = "normaldocs-worker"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+workers_dev = true
+preview_urls = true
+
+routes = [
+  { pattern = "sicnu.docs.tchirek.top/api/*", zone_name = "tchirek.top" },
+  { pattern = "api.docs.tchirek.top", custom_domain = true }
+]
+
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "normaldocs"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "normaldocs"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "00000000000000000000000000000000"
+
+[vars]
+FRONTEND_ORIGIN = "https://sicnu.docs.tchirek.top"
+FRONTEND_ORIGINS = "https://sicnu.docs.tchirek.top,http://localhost:5173"
+COMMENTS_ORIGIN = "https://comments.sicnu.pics.tchirek.top"
+R2_ACCOUNT_ID = "replace-with-account-id"
+R2_BUCKET_NAME = "normaldocs"
+PRINT_609_BASE_URL = "https://pr1nt.tchirek.top"
+
+# Secrets:
+# JWT_SECRET
+# DAEMON_SECRET
+# DELETE_PIN_HASH
+# R2_ACCESS_KEY_ID
+# R2_SECRET_ACCESS_KEY
+# PRINT_609_HANDOFF_SECRET
