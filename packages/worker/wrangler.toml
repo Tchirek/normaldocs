@@ -16,17 +16,17 @@ bucket_name = "normaldocs"
 [[d1_databases]]
 binding = "DB"
 database_name = "normaldocs"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "6d4baf34-a18f-4821-a516-aa05ced21af6"
 
 [[kv_namespaces]]
 binding = "KV"
-id = "00000000000000000000000000000000"
+id = "51657c75add34a28a2e0c6a35f306588"
 
 [vars]
 FRONTEND_ORIGIN = "https://sicnu.docs.tchirek.top"
 FRONTEND_ORIGINS = "https://sicnu.docs.tchirek.top,http://localhost:5173"
 COMMENTS_ORIGIN = "https://comments.sicnu.pics.tchirek.top"
-R2_ACCOUNT_ID = "replace-with-account-id"
+R2_ACCOUNT_ID = "dfe7d7881a488204ed4d4cbb41fce626"
 R2_BUCKET_NAME = "normaldocs"
 PRINT_609_BASE_URL = "https://pr1nt.tchirek.top"
 

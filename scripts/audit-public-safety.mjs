@@ -1,7 +1,10 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
 
 const root = process.cwd();
+const execFileAsync = promisify(execFile);
 const skipNames = new Set(['node_modules', 'dist', 'release', 'target', '.wrangler', '.git']);
 const denyNames = new Set(['.env', '.dev.vars']);
 const denyPatterns = [/DEVELOPER-HANDOFF/i, /(^|[\\/])(leak|review|.*review.*\.txt|.*review.*\.md)([\\/]|$)/i, /\.exe$/i, /(^|[\\/])NUL$/i];
@@ -14,6 +17,15 @@ const secretPatterns = [
 ];
 
 const findings = [];
+
+async function trackedFiles() {
+  try {
+    const { stdout } = await execFileAsync('git', ['ls-files'], { cwd: root });
+    return stdout.split(/\r?\n/).filter(Boolean);
+  } catch {
+    return null;
+  }
+}
 
 async function walk(dir) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -38,7 +50,26 @@ async function walk(dir) {
   }
 }
 
-await walk(root);
+const tracked = await trackedFiles();
+if (tracked) {
+  for (const rel of tracked) {
+    const full = path.join(root, rel);
+    const entry = { name: path.basename(rel) };
+    if (skipNames.has(entry.name)) continue;
+    if (denyNames.has(entry.name) || denyPatterns.some((pattern) => pattern.test(rel))) {
+      findings.push(`denylisted path: ${rel}`);
+      continue;
+    }
+    const info = await stat(full).catch(() => null);
+    if (!info || info.size > 1024 * 1024 || entry.name === '.env.example') continue;
+    const text = await readFile(full, 'utf8').catch(() => '');
+    for (const pattern of secretPatterns) {
+      if (pattern.test(text)) findings.push(`secret-like pattern in ${rel}`);
+    }
+  }
+} else {
+  await walk(root);
+}
 
 if (findings.length > 0) {
   console.error(findings.join('\n'));
