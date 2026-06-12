@@ -4,6 +4,7 @@ export interface Env {
   DB: D1Database;
   R2: R2Bucket;
   KV: KVNamespace;
+  ASSETS?: Fetcher;
   FRONTEND_ORIGIN: string;
   FRONTEND_ORIGINS?: string;
   COMMENTS_ORIGIN?: string;

@@ -35,6 +35,10 @@ app.route('/api/sync', syncRoute);
 app.route('/api/comments-callback', commentsCallbackRoute);
 app.route('/api/comment', commentsRoute);
 app.route('/api/print', printRoute);
+app.get('*', (c) => {
+  if (c.env.ASSETS) return c.env.ASSETS.fetch(c.req.raw);
+  return c.json({ error: 'asset_binding_missing' }, 500);
+});
 app.onError((error, c) => {
   if (error instanceof ValidationError) return c.json({ error: error.message }, 400);
   console.error('normaldocs worker error', c.get('requestId'), error);
