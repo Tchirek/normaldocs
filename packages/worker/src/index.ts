@@ -19,6 +19,7 @@ app.use('*', async (c, next) => {
     return new Response(null, { status: 204, headers: corsHeaders(c.env, c.req.raw) });
   }
   await next();
+  c.res = new Response(c.res.body, c.res);
   const headers = corsHeaders(c.env, c.req.raw);
   for (const [key, value] of Object.entries(headers)) c.res.headers.set(key, value);
   c.res.headers.set('X-Content-Type-Options', 'nosniff');
