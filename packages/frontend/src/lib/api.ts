@@ -142,10 +142,36 @@ export async function deleteDocument(id: string): Promise<void> {
 export async function createPrintHandoff(documentId: string) {
   return request<{
     token: string;
+    handoffToken: string;
     printOrigin: string;
     defaultMode: 'color';
-    document: { sourceUrl: string; filename: string; mimeType: string };
+    document: { filename: string; mimeType: string };
   }>(`/api/print/handoff?documentId=${encodeURIComponent(documentId)}`, { method: 'POST' });
+}
+
+export async function createEditorSession(documentId: string) {
+  return request<{
+    sessionId: string;
+    token: string;
+    onlyOfficeOrigin: string;
+    config: Record<string, unknown>;
+  }>(`/api/editor/session/${encodeURIComponent(documentId)}`, { method: 'POST' });
+}
+
+export async function exportEditorSession(sessionId: string, token: string, format: 'pdf' | 'original') {
+  return request<{ downloadUrl: string; filename: string }>(`/api/editor/export/${encodeURIComponent(sessionId)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, format })
+  });
+}
+
+export async function printEditorSession(sessionId: string, token: string) {
+  return request<{ handoffToken: string; printOrigin: string; defaultMode: 'color' }>(`/api/editor/print/${encodeURIComponent(sessionId)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token })
+  });
 }
 
 export function absoluteApiUrl(path: string): string {
@@ -161,6 +187,11 @@ function optimisticDocument(file: File, id: string, mimeType: string): DocumentI
     status: 'uploading',
     aspectRatio: null,
     pageCount: null,
+    previewKind: null,
+    previewCount: null,
+    previewManifestUrl: null,
+    previewHtmlUrl: null,
+    previewPdfUrl: null,
     blurUpBase64: null,
     thumbUrl: null,
     webPages: [],

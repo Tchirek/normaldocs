@@ -132,7 +132,12 @@ function Badge({ icon, value, own = false }: { icon: React.ReactNode; value: num
 
 function captionMeta(item: DocumentItem): string {
   const parts = [];
-  if (item.pageCount) parts.push(`${item.pageCount} 页`);
+  const count = item.previewCount ?? item.pageCount;
+  if (count) {
+    if (item.previewKind === 'xlsx-table') parts.push(`${count} sheets`);
+    else if (item.previewKind === 'docx-html') parts.push('HTML preview');
+    else parts.push(`${count} previews`);
+  }
   parts.push(prettyBytes(item.sizeBytes));
   return parts.join(' · ');
 }

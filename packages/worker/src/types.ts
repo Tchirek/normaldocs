@@ -1,4 +1,5 @@
 export type DocumentStatus = 'uploading' | 'pending' | 'processing' | 'ready' | 'failed';
+export type PreviewKind = 'pdf' | 'docx-html' | 'xlsx-table' | 'pptx-pdf' | 'office-pdf';
 
 export interface Env {
   DB: D1Database;
@@ -18,6 +19,8 @@ export interface Env {
   PRINT_609_BASE_URL?: string;
   PRINT_609_HANDOFF_SECRET?: string;
   COMMENTS_CALLBACK_SECRET?: string;
+  ONLYOFFICE_ORIGIN?: string;
+  ONLYOFFICE_JWT_SECRET?: string;
 }
 
 export interface Variables {
@@ -33,6 +36,9 @@ export interface DocumentRow {
   status: DocumentStatus;
   aspect_ratio: number | null;
   page_count: number | null;
+  preview_kind: PreviewKind | null;
+  preview_manifest_key: string | null;
+  preview_count: number | null;
   blur_up_base64: string | null;
   r2_key_original: string;
   r2_key_thumb: string | null;

@@ -1,37 +1,67 @@
 import { loadConfig } from './config/index.js';
-import { convertToPdf } from './converter/index.js';
 import { downloadOriginal } from './document-download/index.js';
 import { startLocalServer } from './local-server/index.js';
-import { renderPreview } from './preview-renderer/index.js';
-import { uploadPreviewSet } from './r2-upload/index.js';
+import { generatePreview } from './preview-generator/index.js';
+import { uploadProcessingAssets, type ProcessingAsset } from './r2-upload/index.js';
 import { SyncClient, type ClaimedDocument } from './sync-client/index.js';
-import { extractTextSummary } from './text-extract/index.js';
 
 async function processDocument(client: SyncClient, config: Awaited<ReturnType<typeof loadConfig>>, doc: ClaimedDocument): Promise<void> {
   try {
     const originalPath = await downloadOriginal(config, client, doc);
-    const pdfPath = await convertToPdf(config, originalPath, doc.id);
-    const preview = await renderPreview(config, pdfPath, doc.id);
-    const textSummary = await extractTextSummary(config, pdfPath, doc.id);
-    const keys = await uploadPreviewSet(config, doc.id, doc.claimToken, pdfPath, preview.thumbPath, preview.pagePaths);
+    const preview = await generatePreview(config, originalPath, doc.id);
+    const keys = previewKeys(doc.id, preview);
+    await uploadProcessingAssets(config, doc.id, doc.claimToken, assetsForPreview(preview, keys));
     await client.confirm({
       documentId: doc.id,
       claimToken: doc.claimToken,
-      pageCount: preview.pageCount,
+      previewKind: preview.kind,
+      previewManifestKey: keys.manifestKey,
+      previewCount: preview.previewCount,
+      pageCount: preview.previewCount,
       aspectRatio: preview.aspectRatio,
-      r2KeyThumb: keys.thumbKey,
-      r2KeyWebPrefix: keys.webPrefix,
+      thumbKey: keys.thumbKey,
+      r2KeyWebPrefix: null,
       r2KeyPdf: keys.pdfKey,
       blurUpBase64: preview.blurUpBase64,
-      textSummary,
+      textSummary: preview.textSummary,
       tags: []
     });
-    console.log(`[normaldocs] ready ${doc.id} (${preview.pageCount} pages)`);
+    console.log(`[normaldocs] ready ${doc.id} (${preview.kind}, ${preview.previewCount})`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[normaldocs] failed ${doc.id}`, message);
     await client.fail(doc.id, doc.claimToken, message).catch((reportError) => console.error('[normaldocs] fail report failed', reportError));
   }
+}
+
+function previewKeys(documentId: string, preview: Awaited<ReturnType<typeof generatePreview>>) {
+  return {
+    thumbKey: `thumb/${documentId}.webp`,
+    manifestKey: `preview/${documentId}/manifest.json`,
+    htmlKey: preview.htmlPath ? `preview/${documentId}/doc.html` : null,
+    sheetKeys: preview.sheetPaths.map((_, index) => `preview/${documentId}/sheet-${index + 1}.json`),
+    pdfKey: preview.pdfPath && preview.kind !== 'pdf' ? `pdf/${documentId}.pdf` : null
+  };
+}
+
+function assetsForPreview(
+  preview: Awaited<ReturnType<typeof generatePreview>>,
+  keys: ReturnType<typeof previewKeys>
+): ProcessingAsset[] {
+  const assets: ProcessingAsset[] = [
+    { key: keys.thumbKey, path: preview.thumbPath, contentType: 'image/webp' },
+    { key: keys.manifestKey, path: preview.manifestPath, contentType: 'application/json; charset=utf-8' }
+  ];
+  if (preview.htmlPath && keys.htmlKey) {
+    assets.push({ key: keys.htmlKey, path: preview.htmlPath, contentType: 'text/html; charset=utf-8' });
+  }
+  for (const [index, sheetPath] of preview.sheetPaths.entries()) {
+    assets.push({ key: keys.sheetKeys[index]!, path: sheetPath, contentType: 'application/json; charset=utf-8' });
+  }
+  if (preview.pdfPath && keys.pdfKey) {
+    assets.push({ key: keys.pdfKey, path: preview.pdfPath, contentType: 'application/pdf' });
+  }
+  return assets;
 }
 
 async function catchUp(client: SyncClient, config: Awaited<ReturnType<typeof loadConfig>>): Promise<void> {

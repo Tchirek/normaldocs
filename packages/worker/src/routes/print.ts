@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { nanoid } from 'nanoid';
 import type { Env, Variables } from '../types';
 import { getDocument } from '../lib/documents';
-import { presignedGet } from '../lib/r2';
+import { uploadR2ObjectTo609 } from '../lib/print609';
 
 export const printRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -17,17 +17,22 @@ printRoute.post('/handoff', async (c) => {
     `INSERT INTO print_handoffs(token_id, document_id, expires_at) VALUES (?, ?, ?)`
   ).bind(tokenId, row.id, expiresAt).run();
   const sourceKey = row.r2_key_pdf || row.r2_key_original;
+  const isPdf = Boolean(row.r2_key_pdf);
+  const filename = isPdf ? row.filename.replace(/\.[^.]+$/, '.pdf') : row.filename;
+  const mimeType = isPdf ? 'application/pdf' : row.mime_type;
+  const handoff = await uploadR2ObjectTo609(c.env, sourceKey, filename, mimeType).catch((error) => error instanceof Error ? error : new Error(String(error)));
+  if (handoff instanceof Error) return c.json({ error: handoff.message }, handoff.message.includes('configured') ? 503 : 502);
   return c.json({
     token: tokenId,
     expiresAt,
-    printOrigin: c.env.PRINT_609_BASE_URL || 'https://pr1nt.tchirek.top',
+    handoffToken: handoff.handoffToken,
+    printOrigin: handoff.printOrigin,
     defaultMode: 'color',
     document: {
       id: row.id,
-      filename: row.r2_key_pdf ? row.filename.replace(/\.[^.]+$/, '.pdf') : row.filename,
-      mimeType: row.r2_key_pdf ? 'application/pdf' : row.mime_type,
-      sizeBytes: row.size_bytes,
-      sourceUrl: await presignedGet(c.env, sourceKey, 300)
+      filename,
+      mimeType,
+      sizeBytes: handoff.sizeBytes
     }
   });
 });

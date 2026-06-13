@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS documents (
   status TEXT NOT NULL CHECK(status IN ('uploading','pending','processing','ready','failed')),
   aspect_ratio REAL,
   page_count INTEGER,
+  preview_kind TEXT,
+  preview_manifest_key TEXT,
+  preview_count INTEGER,
   blur_up_base64 TEXT,
   r2_key_original TEXT NOT NULL,
   r2_key_thumb TEXT,
@@ -82,3 +85,20 @@ CREATE TABLE IF NOT EXISTS document_comment_likes (
   created_at INTEGER NOT NULL,
   PRIMARY KEY(comment_id, viewer_key)
 );
+
+CREATE TABLE IF NOT EXISTS editor_sessions (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  ext TEXT NOT NULL,
+  current_key TEXT,
+  current_mime_type TEXT,
+  current_filename TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_editor_sessions_document ON editor_sessions(document_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_editor_sessions_expires ON editor_sessions(expires_at);

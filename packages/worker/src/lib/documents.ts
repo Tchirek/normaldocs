@@ -91,6 +91,15 @@ export async function serializeDocument(env: Env, row: DocumentRow, viewerId?: s
     status: row.status,
     aspectRatio: row.aspect_ratio,
     pageCount: row.page_count,
+    previewKind: row.preview_kind,
+    previewCount: row.preview_count ?? row.page_count,
+    previewManifestUrl: row.preview_manifest_key ? `/api/preview/${row.id}/manifest` : null,
+    previewHtmlUrl: row.preview_kind === 'docx-html' ? `/api/preview/${row.id}/html` : null,
+    previewPdfUrl: row.r2_key_pdf
+      ? `/api/preview/${row.id}/pdf`
+      : row.preview_kind === 'pdf'
+        ? `/api/download/${row.id}`
+        : null,
     blurUpBase64: row.blur_up_base64,
     thumbUrl: row.r2_key_thumb ? `/api/preview/${row.id}/thumb` : null,
     webPages: row.r2_key_web_prefix && row.page_count

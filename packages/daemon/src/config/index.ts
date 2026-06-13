@@ -9,7 +9,6 @@ export interface DaemonConfig {
   deviceId: string;
   dataDir: string;
   libreOfficeBin: string;
-  popplerBinDir: string;
   localPort: number;
 }
 
@@ -40,6 +39,8 @@ async function commandPath(command: string): Promise<string | null> {
 
 async function resolveLibreOffice(configured: string): Promise<string> {
   if (configured && configured !== 'soffice' && await exists(configured)) return configured;
+  const vendor = vendorLibreOfficeBin();
+  if (vendor && await exists(vendor)) return vendor;
   const fromPath = await commandPath(configured || 'soffice');
   if (fromPath) return fromPath;
   const candidates = process.platform === 'win32'
@@ -54,27 +55,9 @@ async function resolveLibreOffice(configured: string): Promise<string> {
   return configured || 'soffice';
 }
 
-async function resolvePopplerDir(configured: string): Promise<string> {
-  if (configured && await exists(path.join(configured, process.platform === 'win32' ? 'pdfinfo.exe' : 'pdfinfo'))) {
-    return configured;
-  }
-  const fromPath = await commandPath('pdfinfo');
-  if (fromPath) return path.dirname(fromPath);
-  const candidates = process.platform === 'win32'
-    ? [
-        'C:\\Program Files\\poppler\\Library\\bin',
-        'C:\\Program Files\\poppler\\bin',
-        'C:\\Tools\\poppler\\Library\\bin',
-        'C:\\tools\\poppler\\Library\\bin',
-        path.resolve(process.cwd(), 'tools', 'poppler', 'Library', 'bin')
-      ]
-    : ['/usr/bin', '/usr/local/bin'];
-  for (const candidate of candidates) {
-    if (await exists(path.join(candidate, process.platform === 'win32' ? 'pdftoppm.exe' : 'pdftoppm'))) {
-      return candidate;
-    }
-  }
-  return configured;
+function vendorLibreOfficeBin(): string | null {
+  if (process.platform !== 'win32') return null;
+  return path.resolve(process.cwd(), 'vendor', 'libreoffice', 'win', 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe');
 }
 
 async function resolveDeviceId(dataDir: string): Promise<string> {
@@ -98,18 +81,12 @@ export async function loadConfig(): Promise<DaemonConfig> {
   await mkdir(path.join(dataDir, 'downloads'), { recursive: true });
   await mkdir(path.join(dataDir, 'work'), { recursive: true });
   const libreOfficeBin = await resolveLibreOffice(env('LIBREOFFICE_BIN', 'soffice'));
-  const popplerBinDir = await resolvePopplerDir(process.env.POPPLER_BIN_DIR || '');
   return {
     workerOrigin: env('NORMALDOCS_WORKER_ORIGIN', 'https://api.docs.tchirek.top').replace(/\/+$/, ''),
     daemonSecret: env('NORMALDOCS_DAEMON_SECRET'),
     deviceId: await resolveDeviceId(dataDir),
     dataDir,
     libreOfficeBin,
-    popplerBinDir,
     localPort: Number(process.env.NORMALDOCS_LOCAL_PORT || 8792)
   };
-}
-
-export function tool(config: DaemonConfig, executable: string): string {
-  return config.popplerBinDir ? path.join(config.popplerBinDir, executable) : executable;
 }

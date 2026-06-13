@@ -27,6 +27,15 @@ async function serializeRows(env: Env, rows: DocumentRow[], viewerId: string | n
       status: row.status,
       aspectRatio: row.aspect_ratio,
       pageCount: row.page_count,
+      previewKind: row.preview_kind,
+      previewCount: row.preview_count ?? row.page_count,
+      previewManifestUrl: row.preview_manifest_key ? `/api/preview/${row.id}/manifest` : null,
+      previewHtmlUrl: row.preview_kind === 'docx-html' ? `/api/preview/${row.id}/html` : null,
+      previewPdfUrl: row.r2_key_pdf
+        ? `/api/preview/${row.id}/pdf`
+        : row.preview_kind === 'pdf'
+          ? `/api/download/${row.id}`
+          : null,
       blurUpBase64: row.blur_up_base64,
       thumbUrl: row.r2_key_thumb ? `/api/preview/${row.id}/thumb` : null,
       webPages: row.r2_key_web_prefix && row.page_count
@@ -83,6 +92,11 @@ function r2KeysForDocument(row: DocumentRow): string[] {
   keys.add(row.r2_key_original);
   if (row.r2_key_thumb) keys.add(row.r2_key_thumb);
   if (row.r2_key_pdf) keys.add(row.r2_key_pdf);
+  if (row.preview_manifest_key) keys.add(row.preview_manifest_key);
+  if (row.preview_kind === 'docx-html') keys.add(`preview/${row.id}/doc.html`);
+  if (row.preview_kind === 'xlsx-table' && row.preview_count) {
+    for (let sheet = 1; sheet <= row.preview_count; sheet += 1) keys.add(`preview/${row.id}/sheet-${sheet}.json`);
+  }
   if (row.r2_key_web_prefix && row.page_count) {
     for (let page = 1; page <= row.page_count; page += 1) keys.add(`${row.r2_key_web_prefix}/page-${page}.webp`);
   }

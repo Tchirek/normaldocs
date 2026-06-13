@@ -20,8 +20,10 @@ async function walk(dir) {
     }
     if (!/\.(ts|tsx|js|mjs|sql|toml|json)$/.test(entry.name)) continue;
     if (path.relative(root, full) === path.join('scripts', 'audit-hardening.mjs')) continue;
+    const relative = path.relative(root, full);
     const text = await readFile(full, 'utf8').catch(() => '');
     for (const check of patterns) {
+      if (check.message === 'runtime DDL' && relative.startsWith(path.join('packages', 'worker', 'migrations'))) continue;
       if (check.pattern.test(text)) findings.push(`${path.relative(root, full)}: ${check.message}`);
     }
   }

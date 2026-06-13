@@ -1,15 +1,22 @@
 import { Hono } from 'hono';
-import type { DocumentRow, Env, Variables } from '../types';
+import type { DocumentRow, Env, PreviewKind, Variables } from '../types';
 import { normalizeTags } from '../lib/documents';
 import { emitRuntimeEvent, latestRuntimeEvent } from '../lib/runtime';
 import { randomToken, requireDaemon } from '../lib/security';
-import { numberField, readJsonRecord, stringArrayField, stringField } from '../lib/validation';
+import { numberField, optionalStringField, readJsonRecord, stringArrayField, stringField } from '../lib/validation';
 
 export const syncRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 function isAllowedProcessingObject(documentId: string, key: string): boolean {
   if (key === `thumb/${documentId}.webp`) return true;
   if (key === `pdf/${documentId}.pdf`) return true;
+  if (key === `preview/${documentId}/manifest.json`) return true;
+  if (key === `preview/${documentId}/doc.html`) return true;
+  const sheetPrefix = `preview/${documentId}/sheet-`;
+  if (key.startsWith(sheetPrefix) && key.endsWith('.json')) {
+    const sheetNumber = key.slice(sheetPrefix.length, -'.json'.length);
+    return /^[1-9]\d{0,3}$/.test(sheetNumber);
+  }
   const pagePrefix = `web/${documentId}/page-`;
   if (!key.startsWith(pagePrefix) || !key.endsWith('.webp')) return false;
   const pageNumber = key.slice(pagePrefix.length, -'.webp'.length);
@@ -19,6 +26,15 @@ function isAllowedProcessingObject(documentId: string, key: string): boolean {
 function processingContentTypeForKey(key: string): string | null {
   if (key.endsWith('.webp')) return 'image/webp';
   if (key.endsWith('.pdf')) return 'application/pdf';
+  if (key.endsWith('.json')) return 'application/json; charset=utf-8';
+  if (key.endsWith('.html')) return 'text/html; charset=utf-8';
+  return null;
+}
+
+function previewKindField(value: string): PreviewKind | null {
+  if (value === 'pdf' || value === 'docx-html' || value === 'xlsx-table' || value === 'pptx-pdf' || value === 'office-pdf') {
+    return value;
+  }
   return null;
 }
 
@@ -146,10 +162,16 @@ syncRoute.post('/confirm', async (c) => {
   const documentId = stringField(body, 'documentId', 6, 80);
   const deviceId = stringField(body, 'deviceId', 2, 120);
   const claimToken = stringField(body, 'claimToken', 10, 200);
-  const pageCount = Math.trunc(numberField(body, 'pageCount', 1, 10_000));
+  const previewKind = previewKindField(stringField(body, 'previewKind', 2, 40));
+  if (!previewKind) return c.json({ error: 'invalid_preview_kind' }, 400);
+  const previewCount = Math.trunc(numberField(body, 'previewCount', 1, 10_000));
+  const pageCount = typeof body.pageCount === 'number' || typeof body.pageCount === 'string'
+    ? Math.trunc(numberField(body, 'pageCount', 1, 10_000))
+    : previewCount;
   const aspectRatio = numberField(body, 'aspectRatio', 0.05, 20);
-  const r2KeyThumb = stringField(body, 'r2KeyThumb', 1, 400);
-  const r2KeyWebPrefix = stringField(body, 'r2KeyWebPrefix', 1, 400).replace(/\/+$/, '');
+  const r2KeyThumb = stringField(body, 'thumbKey', 1, 400);
+  const previewManifestKey = stringField(body, 'previewManifestKey', 1, 400);
+  const r2KeyWebPrefix = optionalStringField(body, 'r2KeyWebPrefix', 400)?.replace(/\/+$/, '') || null;
   const blurUpBase64 = stringField(body, 'blurUpBase64', 1, 2800);
   const textSummary = typeof body.textSummary === 'string' ? body.textSummary.slice(0, 20_000) : '';
   const folderId = typeof body.folderId === 'string' ? body.folderId.slice(0, 80) : null;
@@ -160,6 +182,9 @@ syncRoute.post('/confirm', async (c) => {
     `UPDATE documents
      SET status = 'ready',
          page_count = ?,
+         preview_kind = ?,
+         preview_manifest_key = ?,
+         preview_count = ?,
          aspect_ratio = ?,
          r2_key_thumb = ?,
          r2_key_web_prefix = ?,
@@ -177,7 +202,7 @@ syncRoute.post('/confirm', async (c) => {
        AND claim_device_id = ?
        AND claim_token = ?
        AND claim_expires_at > ?`
-  ).bind(pageCount, aspectRatio, r2KeyThumb, r2KeyWebPrefix, r2KeyPdf, blurUpBase64, textSummary, folderId, tags, now, documentId, deviceId, claimToken, now).run();
+  ).bind(pageCount, previewKind, previewManifestKey, previewCount, aspectRatio, r2KeyThumb, r2KeyWebPrefix, r2KeyPdf, blurUpBase64, textSummary, folderId, tags, now, documentId, deviceId, claimToken, now).run();
   if ((result.meta.changes || 0) === 0) return c.json({ error: 'claim_not_current' }, 409);
 
   const doc = await c.env.DB.prepare('SELECT filename FROM documents WHERE id = ?').bind(documentId).first<{ filename: string }>();

@@ -30,6 +30,8 @@ function commandPath(command) {
 function resolveLibreOfficeLabel() {
   const configured = env('LIBREOFFICE_BIN', 'soffice');
   if (configured !== 'soffice' && existsSync(configured)) return configured;
+  const vendor = path.join(projectRoot, 'vendor', 'libreoffice', 'win', 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe');
+  if (process.platform === 'win32' && existsSync(vendor)) return vendor;
   const fromPath = commandPath(configured || 'soffice');
   if (fromPath) return fromPath;
   const candidates = process.platform === 'win32'
@@ -39,25 +41,6 @@ function resolveLibreOfficeLabel() {
       ]
     : ['/usr/bin/soffice', '/usr/local/bin/soffice'];
   return candidates.find((candidate) => existsSync(candidate)) || `${configured} (not found)`;
-}
-
-function resolvePopplerLabel() {
-  const configured = env('POPPLER_BIN_DIR', '');
-  const pdfinfoName = process.platform === 'win32' ? 'pdfinfo.exe' : 'pdfinfo';
-  const pdftoppmName = process.platform === 'win32' ? 'pdftoppm.exe' : 'pdftoppm';
-  if (configured && existsSync(path.join(configured, pdfinfoName)) && existsSync(path.join(configured, pdftoppmName))) return configured;
-  const fromPath = commandPath('pdfinfo');
-  if (fromPath) return path.dirname(fromPath);
-  const candidates = process.platform === 'win32'
-    ? [
-        'C:\\Program Files\\poppler\\Library\\bin',
-        'C:\\Program Files\\poppler\\bin',
-        'C:\\Tools\\poppler\\Library\\bin',
-        'C:\\tools\\poppler\\Library\\bin',
-        path.resolve(projectRoot, 'tools', 'poppler', 'Library', 'bin')
-      ]
-    : ['/usr/bin', '/usr/local/bin'];
-  return candidates.find((candidate) => existsSync(path.join(candidate, pdftoppmName))) || 'PATH (not found)';
 }
 
 function push(line, level = 'info') {
@@ -81,14 +64,12 @@ function diagnostics() {
   const deviceId = env('NORMALDOCS_DEVICE_ID', env('NORMALDOCS_DAEMON_DEVICE_ID', 'auto-generated'));
   const dataDir = resolvedDataDir();
   const libreOfficeBin = resolveLibreOfficeLabel();
-  const popplerBinDir = resolvePopplerLabel();
   return {
     projectRoot,
     workerOrigin,
     deviceId,
     dataDir,
     libreOfficeBin,
-    popplerBinDir: popplerBinDir || 'PATH',
     localPort: Number(env('NORMALDOCS_LOCAL_PORT', '8792')),
     hasDaemonSecret: Boolean(env('NORMALDOCS_DAEMON_SECRET')),
     builtCoreExists: existsSync(path.join(projectRoot, 'dist', 'index.js'))
@@ -274,8 +255,8 @@ function pageHtml() {
     </header>
 
     <section class="panel">
-      <h2>同步状态</h2>
-      <p id="summary" class="summary">正在启动本地处理服务。文档原件经由 R2 保存，本程序只负责认领、转换、生成预览并回传处理结果。</p>
+      <h2>Sync Status</h2>
+      <p id="summary" class="summary">Starting the local preview daemon. Original documents stay in R2; this app only claims work, generates preview assets, and reports results back to the Worker.</p>
       <div class="actions">
         <button id="restart" class="primary">Restart Sync</button>
         <button id="stop">Stop</button>
@@ -291,16 +272,16 @@ function pageHtml() {
     </section>
 
     <section class="panel">
-      <h2>配置检查</h2>
+      <h2>Configuration Checks</h2>
       <div id="checks" class="grid"></div>
     </section>
 
     <section class="panel">
-      <h2>实时日志</h2>
+      <h2>Live Log</h2>
       <pre id="log" class="log"></pre>
     </section>
 
-    <footer>只需要保持这个窗口运行。打印站式的文件字节传输不会经过 Tunnel；NormalDocs daemon 主动从 Worker/R2 拉取待处理文档。</footer>
+    <footer>Keep this window running to process pending documents. File bytes do not travel through a Tunnel; the daemon pulls work from the Worker/R2 path over outbound HTTPS.</footer>
   </main>
   <script>
     const api = window.normalDocsDaemon;
@@ -316,13 +297,12 @@ function pageHtml() {
 
     function renderChecks(diag) {
       const libreOk = !String(diag.libreOfficeBin).includes('not found');
-      const popplerOk = !String(diag.popplerBinDir).includes('not found');
       checks.innerHTML = [
         checkCard(diag.hasDaemonSecret ? 'good' : 'bad', diag.hasDaemonSecret ? 'Daemon secret ready' : 'Daemon secret missing', 'NORMALDOCS_DAEMON_SECRET'),
         checkCard('good', 'Worker', diag.workerOrigin),
         checkCard(diag.builtCoreExists ? 'good' : 'warn', diag.builtCoreExists ? 'Built core ready' : 'Dev core mode', diag.builtCoreExists ? 'dist/index.js' : 'npm run dev:core'),
-        checkCard(libreOk ? 'good' : 'bad', 'LibreOffice', diag.libreOfficeBin),
-        checkCard(popplerOk ? 'good' : 'bad', 'Poppler', diag.popplerBinDir),
+        checkCard('good', 'PDF/DOCX/XLSX preview', 'Built-in PDF.js, mammoth and workbook parser'),
+        checkCard(libreOk ? 'good' : 'warn', 'Office fallback', diag.libreOfficeBin),
         checkCard('good', 'Data folder', diag.dataDir)
       ].join('');
     }
@@ -331,8 +311,8 @@ function pageHtml() {
       statusDot.className = 'dot ' + (status.running ? 'on' : 'off');
       statusText.textContent = status.running ? 'Running #' + status.pid : 'Stopped';
       summary.textContent = status.running
-        ? '后台服务正在运行；新上传文档会被自动认领、转换并回传预览。'
-        : '后台服务已停止。点击 Restart Sync 即可继续处理待处理文档。';
+        ? 'The daemon is running. New uploads will be claimed, converted to preview assets, and reported automatically.'
+        : 'The daemon is stopped. Click Restart Sync to continue processing pending documents.';
       document.getElementById('readyCount').textContent = status.metrics.ready;
       document.getElementById('failedCount').textContent = status.metrics.failed;
       document.getElementById('pidText').textContent = status.pid || '-';

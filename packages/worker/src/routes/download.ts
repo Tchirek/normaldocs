@@ -18,6 +18,34 @@ downloadRoute.get('/:id', async (c) => {
 
 export const previewRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
 
+previewRoute.get('/:id/manifest', async (c) => {
+  const row = await getDocument(c.env, c.req.param('id'));
+  if (!row?.preview_manifest_key) return c.json({ error: 'preview_not_ready' }, 404);
+  const object = await c.env.R2.get(row.preview_manifest_key);
+  if (!object) return c.json({ error: 'object_not_found' }, 404);
+  return r2ObjectResponse(object, { contentType: 'application/json; charset=utf-8', cacheControl: 'public, max-age=300' });
+});
+
+previewRoute.get('/:id/html', async (c) => {
+  const row = await getDocument(c.env, c.req.param('id'));
+  if (row?.preview_kind !== 'docx-html') return c.json({ error: 'preview_not_ready' }, 404);
+  const object = await c.env.R2.get(`preview/${row.id}/doc.html`);
+  if (!object) return c.json({ error: 'object_not_found' }, 404);
+  return r2ObjectResponse(object, { contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=300' });
+});
+
+previewRoute.get('/:id/sheet/:index', async (c) => {
+  const row = await getDocument(c.env, c.req.param('id'));
+  if (row?.preview_kind !== 'xlsx-table') return c.json({ error: 'preview_not_ready' }, 404);
+  const index = Number.parseInt(c.req.param('index'), 10);
+  if (!Number.isInteger(index) || index < 1 || (row.preview_count !== null && index > row.preview_count)) {
+    return c.json({ error: 'invalid_sheet' }, 400);
+  }
+  const object = await c.env.R2.get(`preview/${row.id}/sheet-${index}.json`);
+  if (!object) return c.json({ error: 'object_not_found' }, 404);
+  return r2ObjectResponse(object, { contentType: 'application/json; charset=utf-8', cacheControl: 'public, max-age=300' });
+});
+
 previewRoute.get('/:id/thumb', async (c) => {
   const row = await getDocument(c.env, c.req.param('id'));
   if (!row?.r2_key_thumb) return c.json({ error: 'preview_not_ready' }, 404);

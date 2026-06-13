@@ -6,7 +6,7 @@ NormalDocs is a document-sharing sibling project to NormalPics. It keeps the sam
 
 - Frontend: React, Vite, TailwindCSS.
 - Worker: Hono on Cloudflare Workers with D1, R2, and KV.
-- Daemon: Node/Electron-ready document processor using LibreOffice, Poppler, and Sharp.
+- Daemon: Node/Electron document preview processor using PDF.js, mammoth, read-excel-file, Sharp, and an optional bundled LibreOffice fallback for PPT/PPTX or legacy Office files.
 - Comments: loaded through the existing independent `comment-ui` iframe boundary.
 
 ## Local Development
@@ -40,7 +40,7 @@ The daemon GUI starts the sync worker automatically and shows live logs, config 
 npm --workspace packages/daemon run gui
 ```
 
-The local daemon only needs `NORMALDOCS_WORKER_ORIGIN`, `NORMALDOCS_DAEMON_SECRET`, a stable device id, LibreOffice, and Poppler. It does not need R2 access keys; processed thumbnails, WebP pages, and PDFs are uploaded back through the Worker sync API under the active claim lease.
+The local daemon only needs `NORMALDOCS_WORKER_ORIGIN`, `NORMALDOCS_DAEMON_SECRET`, and a stable device id. It does not need R2 access keys. PDF, DOCX, DOC, and XLSX previews are generated with bundled JavaScript/native packages; LibreOffice is only an optional fallback for PPT/PPTX and legacy Office formats. Processed thumbnails, manifests, HTML/table previews, and optional PDFs are uploaded back through the Worker sync API under the active claim lease.
 
 ## Deployment Defaults
 

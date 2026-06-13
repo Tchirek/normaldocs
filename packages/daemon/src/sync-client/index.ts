@@ -12,10 +12,13 @@ export interface ClaimedDocument {
 export interface ConfirmPayload {
   documentId: string;
   claimToken: string;
-  pageCount: number;
+  previewKind: 'pdf' | 'docx-html' | 'xlsx-table' | 'pptx-pdf' | 'office-pdf';
+  previewManifestKey: string;
+  previewCount: number;
+  pageCount?: number;
   aspectRatio: number;
-  r2KeyThumb: string;
-  r2KeyWebPrefix: string;
+  thumbKey: string;
+  r2KeyWebPrefix?: string | null;
   r2KeyPdf?: string | null;
   blurUpBase64: string;
   textSummary: string;
