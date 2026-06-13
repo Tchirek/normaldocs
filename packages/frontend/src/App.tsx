@@ -10,6 +10,7 @@ import { absoluteApiUrl, clearDeleteToken, deleteDocument, getDeleteToken, listD
 import type { DocumentItem } from './types/document';
 
 const MASONRY_GAP = 3;
+type SelectionEntry = 'toolbar' | 'checkbox' | null;
 
 export function App() {
   const [items, setItems] = useState<DocumentItem[]>([]);
@@ -19,6 +20,7 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [brandReady, setBrandReady] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
+  const [selectionEntry, setSelectionEntry] = useState<SelectionEntry>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletePin, setDeletePin] = useState('');
@@ -30,7 +32,10 @@ export function App() {
   const cursorRef = useRef<number | null>(null);
   const loadingRef = useRef(false);
   const queryRef = useRef('');
+  const selectAllSnapshotRef = useRef<Set<string> | null>(null);
   const selectedCount = selected.size;
+  const selectedItems = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected]);
+  const printCandidate = selectedItems.length === 1 && selectedItems[0].status === 'ready' ? selectedItems[0] : null;
   const activeIndex = useMemo(() => items.findIndex((item) => item.id === lightbox.item?.id), [items, lightbox.item?.id]);
 
   useEffect(() => {
@@ -110,24 +115,54 @@ export function App() {
     if (lightbox.item?.id === patched.id) dispatchLightbox({ type: 'SWITCH', item: patched });
   };
 
+  const clearSelection = () => {
+    setSelected(new Set());
+    setSelectionMode(false);
+    setSelectionEntry(null);
+    selectAllSnapshotRef.current = null;
+  };
+
   const toggleSelection = (id: string) => {
-    setSelectionMode(true);
+    const entry = selectionEntry ?? 'checkbox';
+    if (!selectionMode) {
+      setSelectionMode(true);
+      setSelectionEntry('checkbox');
+    }
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      selectAllSnapshotRef.current = null;
+      if (next.size === 0 && entry === 'checkbox') {
+        window.queueMicrotask(() => {
+          setSelectionMode(false);
+          setSelectionEntry(null);
+        });
+      }
       return next;
     });
   };
 
-  const clearSelection = () => {
-    setSelected(new Set());
-    setSelectionMode(false);
-  };
-
   const selectAll = () => {
+    if (items.length === 0) return;
     setSelectionMode(true);
-    setSelected((current) => current.size === items.length ? new Set() : new Set(items.map((item) => item.id)));
+    setSelectionEntry((entry) => entry ?? 'toolbar');
+    setSelected((current) => {
+      const allSelected = current.size === items.length && items.every((item) => current.has(item.id));
+      if (allSelected && selectAllSnapshotRef.current) {
+        const restored = new Set(selectAllSnapshotRef.current);
+        selectAllSnapshotRef.current = null;
+        if (restored.size === 0 && selectionEntry === 'checkbox') {
+          window.queueMicrotask(() => {
+            setSelectionMode(false);
+            setSelectionEntry(null);
+          });
+        }
+        return restored;
+      }
+      selectAllSnapshotRef.current = new Set(current);
+      return new Set(items.map((item) => item.id));
+    });
   };
 
   const downloadSelected = () => {
@@ -235,7 +270,10 @@ export function App() {
             type="button"
             onClick={() => {
               if (selectionMode) clearSelection();
-              else setSelectionMode(true);
+              else {
+                setSelectionMode(true);
+                setSelectionEntry('toolbar');
+              }
             }}
             title={selectionMode ? 'Exit selection' : 'Select images'}
             aria-label={selectionMode ? 'Exit selection' : 'Select images'}
@@ -290,6 +328,10 @@ export function App() {
         onSelectAll={selectAll}
         onDownload={downloadSelected}
         onDelete={requestDelete}
+        onPrint={() => {
+          if (printCandidate) void openPrintHandoff(printCandidate.id);
+        }}
+        printVisible={Boolean(printCandidate)}
       />
 
       {deleteDialogOpen && (
@@ -350,7 +392,6 @@ function DeletePinDialog({
     <div className="pin-overlay" role="dialog" aria-modal="true" aria-label="Delete documents">
       <form className="pin-panel" onSubmit={onSubmit}>
         <h2>删除 {selectedCount} 份文档</h2>
-        <p>请输入删除密钥。此操作会清理文档、预览、评论与统计数据。</p>
         <input
           autoFocus
           type="password"
@@ -362,7 +403,7 @@ function DeletePinDialog({
         {error && <span className="pin-error">{error}</span>}
         <div className="pin-actions">
           <button type="button" onClick={onCancel} disabled={busy}>取消</button>
-          <button type="submit" disabled={busy || !pin.trim()}>{busy ? '删除中' : '确认删除'}</button>
+          <button type="submit" disabled={busy || !pin.trim()}>{busy ? '删除中' : '确认'}</button>
         </div>
       </form>
     </div>

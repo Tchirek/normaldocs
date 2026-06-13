@@ -492,6 +492,7 @@ img {
   z-index: 420;
   display: flex;
   align-items: center;
+  gap: 0;
   pointer-events: none;
   opacity: 0;
   transform: translate(-50%, 12px) scale(0.98);
@@ -504,11 +505,57 @@ img {
   transform: translate(-50%, 0) scale(1);
 }
 
+.selection-print-button {
+  display: grid;
+  width: 0;
+  height: var(--selection-control-size);
+  max-width: 0;
+  place-items: center;
+  padding: 0;
+  margin-right: 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--selection-bg);
+  color: rgba(255, 255, 255, 0.88);
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.86);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  transition:
+    width 210ms var(--ease-out),
+    max-width 210ms var(--ease-out),
+    margin-right 210ms var(--ease-out),
+    opacity 170ms ease,
+    transform 210ms var(--ease-out),
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.selection-print-button.visible {
+  width: var(--selection-control-size);
+  max-width: var(--selection-control-size);
+  margin-right: 8px;
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
+}
+
+.selection-print-button.visible:hover {
+  background: rgba(28, 28, 28, 0.96);
+  color: white;
+}
+
+.selection-print-button.visible:active {
+  transform: scale(0.94);
+}
+
 #selection-bar {
   display: flex;
   min-height: var(--selection-control-size);
   align-items: center;
-  gap: 12px;
+  gap: 11px;
   padding: 10px 14px 10px 20px;
   border-radius: 100px;
   background: var(--selection-bg);
@@ -567,6 +614,8 @@ img {
   border-radius: 999px;
   background: transparent;
   color: rgba(255, 255, 255, 0.86);
+  touch-action: manipulation;
+  user-select: none;
   transition: background 140ms ease, color 140ms ease, transform 140ms ease;
 }
 
@@ -577,6 +626,10 @@ img {
 
 .selection-action:not(:disabled):active {
   transform: scale(0.94);
+}
+
+.selection-close-action {
+  -webkit-touch-callout: none;
 }
 
 #lightbox {
