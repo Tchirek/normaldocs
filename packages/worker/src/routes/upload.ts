@@ -71,6 +71,19 @@ uploadRoute.post('/notify', async (c) => {
   return c.json({ ok: true, documentId });
 });
 
+uploadRoute.post('/fail', async (c) => {
+  const body = await readJsonRecord(c.req.raw);
+  const documentId = stringField(body, 'documentId', 6, 80);
+  const message = typeof body.message === 'string' ? body.message.slice(0, 500) : 'upload failed before R2 confirmation';
+  const result = await c.env.DB.prepare(
+    `UPDATE documents
+     SET status = 'failed',
+         error_message = ?
+     WHERE id = ? AND status = 'uploading'`
+  ).bind(message, documentId).run();
+  return c.json({ ok: true, documentId, changed: result.meta.changes || 0 });
+});
+
 uploadRoute.put('/direct/:id', async (c) => {
   const documentId = c.req.param('id');
   const row = await c.env.DB.prepare(
