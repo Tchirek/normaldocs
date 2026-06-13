@@ -13,7 +13,7 @@ async function processDocument(client: SyncClient, config: Awaited<ReturnType<ty
     const pdfPath = await convertToPdf(config, originalPath, doc.id);
     const preview = await renderPreview(config, pdfPath, doc.id);
     const textSummary = await extractTextSummary(config, pdfPath, doc.id);
-    const keys = await uploadPreviewSet(config, doc.id, pdfPath, preview.thumbPath, preview.pagePaths);
+    const keys = await uploadPreviewSet(config, doc.id, doc.claimToken, pdfPath, preview.thumbPath, preview.pagePaths);
     await client.confirm({
       documentId: doc.id,
       claimToken: doc.claimToken,

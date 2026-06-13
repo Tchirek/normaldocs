@@ -7,6 +7,21 @@ import { numberField, readJsonRecord, stringArrayField, stringField } from '../l
 
 export const syncRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
 
+function isAllowedProcessingObject(documentId: string, key: string): boolean {
+  if (key === `thumb/${documentId}.webp`) return true;
+  if (key === `pdf/${documentId}.pdf`) return true;
+  const pagePrefix = `web/${documentId}/page-`;
+  if (!key.startsWith(pagePrefix) || !key.endsWith('.webp')) return false;
+  const pageNumber = key.slice(pagePrefix.length, -'.webp'.length);
+  return /^[1-9]\d{0,4}$/.test(pageNumber);
+}
+
+function processingContentTypeForKey(key: string): string | null {
+  if (key.endsWith('.webp')) return 'image/webp';
+  if (key.endsWith('.pdf')) return 'application/pdf';
+  return null;
+}
+
 syncRoute.get('/stream', async (c) => {
   const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
   if (unauthorized) return unauthorized;
@@ -43,7 +58,7 @@ syncRoute.post('/claim', async (c) => {
   const leaseMs = 10 * 60 * 1000;
   const candidates = await c.env.DB.prepare(
     `SELECT * FROM documents
-     WHERE status IN ('pending', 'failed')
+     WHERE status IN ('pending', 'failed', 'processing')
        AND (claim_expires_at IS NULL OR claim_expires_at < ?)
      ORDER BY uploaded_at ASC
      LIMIT ?`
@@ -60,7 +75,7 @@ syncRoute.post('/claim', async (c) => {
            claim_expires_at = ?,
            error_message = NULL
        WHERE id = ?
-         AND status IN ('pending', 'failed')
+         AND status IN ('pending', 'failed', 'processing')
          AND (claim_expires_at IS NULL OR claim_expires_at < ?)`
     ).bind(deviceId, claimToken, now + leaseMs, row.id, now).run();
     if ((result.meta.changes || 0) > 0) {
@@ -95,6 +110,33 @@ syncRoute.get('/download/:id', async (c) => {
   headers.set('Content-Type', row.mime_type);
   headers.set('Cache-Control', 'private, max-age=60');
   return new Response(object.body, { headers });
+});
+
+syncRoute.put('/object/:id', async (c) => {
+  const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
+  if (unauthorized) return unauthorized;
+  const id = c.req.param('id');
+  const claimToken = c.req.query('claimToken') || '';
+  const key = (c.req.query('key') || '').trim();
+  if (!claimToken || !key || !isAllowedProcessingObject(id, key)) {
+    return c.json({ error: 'invalid_processing_object' }, 400);
+  }
+  const expectedContentType = processingContentTypeForKey(key);
+  if (!expectedContentType) return c.json({ error: 'invalid_content_type' }, 400);
+  const lengthHeader = c.req.header('Content-Length');
+  const length = lengthHeader ? Number(lengthHeader) : null;
+  if (length !== null && (!Number.isFinite(length) || length <= 0 || length > 120 * 1024 * 1024)) {
+    return c.json({ error: 'object_too_large' }, 413);
+  }
+  const row = await c.env.DB.prepare(
+    `SELECT id FROM documents WHERE id = ? AND claim_token = ? AND claim_expires_at > ?`
+  ).bind(id, claimToken, Date.now()).first<{ id: string }>();
+  if (!row) return c.json({ error: 'claim_not_found' }, 404);
+  if (!c.req.raw.body) return c.json({ error: 'body_required' }, 400);
+  await c.env.R2.put(key, c.req.raw.body, {
+    httpMetadata: { contentType: expectedContentType }
+  });
+  return c.json({ ok: true, key });
 });
 
 syncRoute.post('/confirm', async (c) => {

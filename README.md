@@ -34,6 +34,14 @@ Daemon:
 npm run dev:daemon
 ```
 
+The daemon GUI starts the sync worker automatically and shows live logs, config health, the local data folder, and per-session processing counts:
+
+```bash
+npm --workspace packages/daemon run gui
+```
+
+The local daemon only needs `NORMALDOCS_WORKER_ORIGIN`, `NORMALDOCS_DAEMON_SECRET`, a stable device id, LibreOffice, and Poppler. It does not need R2 access keys; processed thumbnails, WebP pages, and PDFs are uploaded back through the Worker sync API under the active claim lease.
+
 ## Deployment Defaults
 
 - Frontend domain: `https://sicnu.docs.tchirek.top`

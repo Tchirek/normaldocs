@@ -254,7 +254,7 @@ export function App() {
           <input
             value={queryInput}
             onChange={(event) => setQueryInput(event.target.value)}
-            placeholder="Search documents"
+            placeholder=""
             aria-label="Search documents"
           />
           {queryInput && (
