@@ -46,12 +46,36 @@ async function serializeRows(env: Env, rows: DocumentRow[], viewerId: string | n
 }
 
 async function markStaleUploads(env: Env): Promise<void> {
+  const now = Date.now();
+  const uploading = await env.DB.prepare(
+    `SELECT * FROM documents
+     WHERE status = 'uploading' AND uploaded_at < ?
+     ORDER BY uploaded_at ASC
+     LIMIT 12`
+  ).bind(now - 2000).all<DocumentRow>();
+
+  for (const row of uploading.results || []) {
+    const object = await env.R2.head(row.r2_key_original);
+    if (object && object.size === row.size_bytes) {
+      await env.DB.prepare(
+        `UPDATE documents
+         SET status = 'pending',
+             error_message = NULL,
+             claim_device_id = NULL,
+             claim_token = NULL,
+             claim_expires_at = NULL
+         WHERE id = ? AND status = 'uploading'`
+      ).bind(row.id).run();
+      await emitRuntimeEvent(env, 'document:pending', { documentId: row.id });
+    }
+  }
+
   await env.DB.prepare(
     `UPDATE documents
      SET status = 'failed',
          error_message = 'upload session expired before R2 confirmation'
      WHERE status = 'uploading' AND uploaded_at < ?`
-  ).bind(Date.now() - UPLOAD_SESSION_TTL_MS).run();
+  ).bind(now - UPLOAD_SESSION_TTL_MS).run();
 }
 
 function r2KeysForDocument(row: DocumentRow): string[] {

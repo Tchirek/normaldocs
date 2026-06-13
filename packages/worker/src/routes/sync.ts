@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import type { DocumentRow, Env, Variables } from '../types';
 import { normalizeTags } from '../lib/documents';
-import { presignedGet } from '../lib/r2';
 import { emitRuntimeEvent, latestRuntimeEvent } from '../lib/runtime';
 import { randomToken, requireDaemon } from '../lib/security';
 import { numberField, readJsonRecord, stringArrayField, stringField } from '../lib/validation';
@@ -87,7 +86,15 @@ syncRoute.get('/download/:id', async (c) => {
     `SELECT * FROM documents WHERE id = ? AND claim_token = ? AND claim_expires_at > ?`
   ).bind(id, claimToken, Date.now()).first<DocumentRow>();
   if (!row) return c.json({ error: 'claim_not_found' }, 404);
-  return c.redirect(await presignedGet(c.env, row.r2_key_original, 300), 302);
+  const object = await c.env.R2.get(row.r2_key_original);
+  if (!object) return c.json({ error: 'object_not_found' }, 404);
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set('ETag', object.httpEtag);
+  headers.set('Content-Length', String(object.size));
+  headers.set('Content-Type', row.mime_type);
+  headers.set('Cache-Control', 'private, max-age=60');
+  return new Response(object.body, { headers });
 });
 
 syncRoute.post('/confirm', async (c) => {

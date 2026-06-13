@@ -8,6 +8,19 @@ import { numberField, readJsonRecord, stringField } from '../lib/validation';
 
 export const uploadRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
 
+async function markUploadReady(env: Env, documentId: string): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE documents
+     SET status = CASE WHEN status = 'uploading' THEN 'pending' ELSE status END,
+         error_message = NULL,
+         claim_device_id = NULL,
+         claim_token = NULL,
+         claim_expires_at = NULL
+     WHERE id = ?`
+  ).bind(documentId).run();
+  await emitRuntimeEvent(env, 'document:pending', { documentId });
+}
+
 uploadRoute.post('/sign', async (c) => {
   const body = await readJsonRecord(c.req.raw);
   const rawFilename = stringField(body, 'filename', 1, 220);
@@ -54,16 +67,7 @@ uploadRoute.post('/notify', async (c) => {
   if (object.size <= 0 || object.size > MAX_UPLOAD_BYTES) return c.json({ error: 'invalid_object_size' }, 400);
   if (object.size !== row.size_bytes) return c.json({ error: 'size_mismatch', actualSize: object.size }, 409);
 
-  await c.env.DB.prepare(
-    `UPDATE documents
-     SET status = CASE WHEN status = 'uploading' THEN 'pending' ELSE status END,
-         error_message = NULL,
-         claim_device_id = NULL,
-         claim_token = NULL,
-         claim_expires_at = NULL
-     WHERE id = ?`
-  ).bind(documentId).run();
-  await emitRuntimeEvent(c.env, 'document:pending', { documentId });
+  await markUploadReady(c.env, documentId);
   return c.json({ ok: true, documentId });
 });
 
@@ -84,5 +88,6 @@ uploadRoute.put('/direct/:id', async (c) => {
   await c.env.R2.put(row.r2_key_original, c.req.raw.body, {
     httpMetadata: { contentType: row.mime_type }
   });
+  await markUploadReady(c.env, documentId);
   return c.json({ ok: true, documentId });
 });

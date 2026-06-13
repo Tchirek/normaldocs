@@ -110,7 +110,7 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
 
 function DocumentPlaceholder({ item }: { item: DocumentItem }) {
   const failed = item.status === 'failed';
-  const processing = item.status === 'pending' || item.status === 'processing' || item.status === 'uploading';
+  const processing = item.status === 'processing' || item.status === 'uploading';
   return (
     <div className={`document-placeholder ${processing ? 'shimmer' : ''}`}>
       <div className="document-placeholder-inner">
@@ -142,9 +142,9 @@ function statusText(status: DocumentItem['status']): string {
     case 'uploading':
       return '上传中';
     case 'pending':
-      return '等待处理';
+      return '已上传';
     case 'processing':
-      return '处理中';
+      return '生成预览';
     case 'failed':
       return '处理失败';
     default:
