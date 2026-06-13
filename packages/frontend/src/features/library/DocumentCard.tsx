@@ -34,7 +34,7 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
         className={`photo-check ${checkOnLight ? 'photo-check-on-light' : ''}`}
         data-selected={selected}
         type="button"
-        aria-label="选择文档"
+        aria-label="Select document"
         onClick={(event) => {
           event.stopPropagation();
           onToggleSelect(item.id);
@@ -94,12 +94,12 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
 
       <div className="document-card-actions">
         {item.status === 'failed' && (
-          <button className="document-card-action" type="button" onClick={() => onRetry(item.id)} aria-label="重试处理">
+          <button className="document-card-action" type="button" onClick={() => onRetry(item.id)} aria-label="Retry processing">
             <RotateCcw size={15} strokeWidth={2.2} />
           </button>
         )}
         {ready && (
-          <button className="document-card-action" type="button" onClick={() => onPrint(item.id)} aria-label="打印">
+          <button className="document-card-action" type="button" onClick={() => onPrint(item.id)} aria-label="Print">
             <Printer size={15} strokeWidth={2.2} />
           </button>
         )}
@@ -110,12 +110,12 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
 
 function DocumentPlaceholder({ item }: { item: DocumentItem }) {
   const failed = item.status === 'failed';
-  const processing = item.status === 'processing' || item.status === 'uploading';
+  const processing = item.status === 'processing' || item.status === 'uploading' || item.status === 'pending';
   return (
     <div className={`document-placeholder ${processing ? 'shimmer' : ''}`}>
       <div className="document-placeholder-inner">
         {failed ? <AlertCircle size={32} strokeWidth={1.7} /> : <FileText size={34} strokeWidth={1.6} />}
-        <span>{failed ? '处理失败' : statusText(item.status)}</span>
+        <span>{failed ? 'Processing failed' : statusText(item.status)}</span>
       </div>
     </div>
   );
@@ -139,21 +139,21 @@ function captionMeta(item: DocumentItem): string {
     else parts.push(`${count} previews`);
   }
   parts.push(prettyBytes(item.sizeBytes));
-  return parts.join(' · ');
+  return parts.join(' / ');
 }
 
 function statusText(status: DocumentItem['status']): string {
   switch (status) {
     case 'uploading':
-      return '上传中';
+      return 'Uploading';
     case 'pending':
-      return '已上传';
+      return 'Waiting';
     case 'processing':
-      return '生成预览';
+      return 'Generating preview';
     case 'failed':
-      return '处理失败';
+      return 'Processing failed';
     default:
-      return '准备中';
+      return 'Preparing';
   }
 }
 

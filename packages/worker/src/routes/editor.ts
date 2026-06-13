@@ -26,7 +26,7 @@ interface EditorSessionRow {
 }
 
 editorRoute.post('/session/:documentId', async (c) => {
-  const origin = onlyOfficeOrigin(c.env);
+  const origin = await onlyOfficeOrigin(c.env);
   if (!origin) return c.json({ error: 'onlyoffice_not_configured' }, 503);
   const row = await getDocument(c.env, c.req.param('documentId'));
   if (!row) return c.json({ error: 'document_not_found' }, 404);
@@ -43,6 +43,34 @@ editorRoute.post('/session/:documentId', async (c) => {
   await cleanupEditorSessions(c.env);
   const config = await onlyOfficeConfig(c.env, c.req.raw, row, { id, token, ext });
   return c.json({ sessionId: id, token, onlyOfficeOrigin: origin, config });
+});
+
+editorRoute.get('/health', async (c) => {
+  const origin = await onlyOfficeOrigin(c.env);
+  if (!origin) return c.json({ ok: false, configured: false, origin: null });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const response = await fetch(`${origin}/web-apps/apps/api/documents/api.js`, {
+      method: 'GET',
+      signal: controller.signal
+    });
+    return c.json({
+      ok: response.ok,
+      configured: true,
+      origin,
+      status: response.status
+    });
+  } catch (error) {
+    return c.json({
+      ok: false,
+      configured: true,
+      origin,
+      error: error instanceof Error ? error.message : 'office_health_failed'
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 });
 
 editorRoute.get('/source/:sessionId', async (c) => {
@@ -150,7 +178,7 @@ async function onlyOfficeConfig(env: Env, request: Request, row: DocumentRow, se
       user: { id: 'normaldocs-user', name: 'NormalDocs' }
     }
   };
-  const secret = env.ONLYOFFICE_JWT_SECRET?.trim();
+  const secret = await onlyOfficeJwtSecret(env);
   if (secret) config.token = await signJwt(secret, config);
   return config;
 }
@@ -158,7 +186,7 @@ async function onlyOfficeConfig(env: Env, request: Request, row: DocumentRow, se
 async function ensurePdfExport(env: Env, request: Request, session: EditorSessionRow, token: string): Promise<string> {
   const key = `edit/${session.id}/export.pdf`;
   if (await env.R2.head(key)) return key;
-  const origin = onlyOfficeOrigin(env);
+  const origin = await onlyOfficeOrigin(env);
   if (!origin) throw new Error('onlyoffice_not_configured');
   const sourceOrigin = new URL(request.url).origin;
   const sourceUrl = `${sourceOrigin}/api/editor/source/${session.id}?token=${encodeURIComponent(token)}&edited=1`;
@@ -170,7 +198,7 @@ async function ensurePdfExport(env: Env, request: Request, session: EditorSessio
     title: session.filename,
     url: sourceUrl
   };
-  const secret = env.ONLYOFFICE_JWT_SECRET?.trim();
+  const secret = await onlyOfficeJwtSecret(env);
   if (secret) payload.token = await signJwt(secret, payload);
   const response = await fetch(`${origin}/ConvertService.ashx`, {
     method: 'POST',
@@ -207,8 +235,27 @@ async function cleanupEditorSessions(env: Env): Promise<void> {
   await env.DB.prepare(`DELETE FROM editor_sessions WHERE expires_at <= ?`).bind(Date.now()).run();
 }
 
-function onlyOfficeOrigin(env: Env): string | null {
+async function onlyOfficeOrigin(env: Env): Promise<string | null> {
+  const dynamic = await env.KV.get('config:onlyoffice_origin').catch(() => null);
+  if (dynamic) {
+    try {
+      const parsed = JSON.parse(dynamic) as { origin?: unknown };
+      if (typeof parsed.origin === 'string' && parsed.origin.trim()) {
+        return parsed.origin.trim().replace(/\/$/, '');
+      }
+    } catch {
+      // Ignore a malformed dynamic entry and fall back to the static binding.
+    }
+  }
   return env.ONLYOFFICE_ORIGIN?.trim().replace(/\/$/, '') || null;
+}
+
+async function onlyOfficeJwtSecret(env: Env): Promise<string | null> {
+  const configured = env.ONLYOFFICE_JWT_SECRET?.trim();
+  if (configured) return configured;
+  const daemonSecret = env.DAEMON_SECRET?.trim();
+  if (!daemonSecret) return null;
+  return sha256Hex(`${daemonSecret}:onlyoffice-jwt-v1`);
 }
 
 function contentDisposition(filename: string, disposition: 'inline' | 'attachment'): string {

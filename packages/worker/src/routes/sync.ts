@@ -237,3 +237,48 @@ syncRoute.post('/fail', async (c) => {
   await emitRuntimeEvent(c.env, 'document:failed', { documentId });
   return c.json({ ok: true });
 });
+
+syncRoute.post('/tunnel-url', async (c) => {
+  const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
+  if (unauthorized) return unauthorized;
+  const body = await readJsonRecord(c.req.raw);
+  const url = stringField(body, 'url', 8, 400).trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[a-z0-9.-]+\.trycloudflare\.com$/i.test(url) && !/^https:\/\/[a-z0-9.-]+$/i.test(url)) {
+    return c.json({ error: 'invalid_tunnel_url' }, 400);
+  }
+  const now = Date.now();
+  await c.env.KV.put('config:daemon_tunnel_url', JSON.stringify({ url, updatedAt: now }), { expirationTtl: 7 * 24 * 60 * 60 });
+  await emitRuntimeEvent(c.env, 'daemon:tunnel-url', { url });
+  return c.json({ ok: true, url, updatedAt: now });
+});
+
+syncRoute.get('/daemon-status', async (c) => {
+  const raw = await c.env.KV.get('config:daemon_tunnel_url');
+  let tunnelUrl: string | null = null;
+  let updatedAt: number | null = null;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { url?: unknown; updatedAt?: unknown };
+      tunnelUrl = typeof parsed.url === 'string' ? parsed.url : null;
+      updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : null;
+    } catch {
+      tunnelUrl = null;
+      updatedAt = null;
+    }
+  }
+  return c.json({ tunnelUrl, updatedAt });
+});
+
+syncRoute.post('/office-origin', async (c) => {
+  const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
+  if (unauthorized) return unauthorized;
+  const body = await readJsonRecord(c.req.raw);
+  const origin = stringField(body, 'origin', 8, 400).trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[a-z0-9.-]+$/i.test(origin) && !/^http:\/\/127\.0\.0\.1:\d{2,5}$/i.test(origin)) {
+    return c.json({ error: 'invalid_office_origin' }, 400);
+  }
+  const now = Date.now();
+  await c.env.KV.put('config:onlyoffice_origin', JSON.stringify({ origin, updatedAt: now }), { expirationTtl: 7 * 24 * 60 * 60 });
+  await emitRuntimeEvent(c.env, 'office:origin', { origin });
+  return c.json({ ok: true, origin, updatedAt: now });
+});

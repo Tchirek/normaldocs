@@ -1,6 +1,7 @@
-import 'dotenv/config';
+import { readFileSync } from 'node:fs';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import dotenv from 'dotenv';
 import { runCommand } from './process.js';
 
 export interface DaemonConfig {
@@ -17,6 +18,32 @@ function env(name: string, fallback?: string): string {
   if (!value) throw new Error(`${name} is required`);
   return value;
 }
+
+function findWorkspaceRoot(start: string): string {
+  let current = path.resolve(start);
+  for (;;) {
+    const candidate = path.join(current, 'package.json');
+    try {
+      const text = readFileSync(candidate, 'utf8');
+      if (text.includes('"workspaces"') && text.includes('packages/daemon')) return current;
+    } catch {
+      // Keep walking.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return path.resolve(start);
+    current = parent;
+  }
+}
+
+function loadEnvFiles(): string {
+  const workspaceRoot = findWorkspaceRoot(process.cwd());
+  for (const envPath of [path.join(workspaceRoot, '.env'), path.join(process.cwd(), '.env')]) {
+    dotenv.config({ path: envPath });
+  }
+  return workspaceRoot;
+}
+
+const workspaceRoot = loadEnvFiles();
 
 async function exists(filePath: string): Promise<boolean> {
   try {
@@ -57,7 +84,7 @@ async function resolveLibreOffice(configured: string): Promise<string> {
 
 function vendorLibreOfficeBin(): string | null {
   if (process.platform !== 'win32') return null;
-  return path.resolve(process.cwd(), 'vendor', 'libreoffice', 'win', 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe');
+  return path.resolve(workspaceRoot, 'packages', 'daemon', 'vendor', 'libreoffice', 'win', 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe');
 }
 
 async function resolveDeviceId(dataDir: string): Promise<string> {
@@ -76,7 +103,7 @@ async function resolveDeviceId(dataDir: string): Promise<string> {
 }
 
 export async function loadConfig(): Promise<DaemonConfig> {
-  const dataDir = path.resolve(env('NORMALDOCS_DATA_DIR', path.join(process.cwd(), '.normaldocs-data')));
+  const dataDir = path.resolve(env('NORMALDOCS_DATA_DIR', path.join(workspaceRoot, '.normaldocs-data')));
   await mkdir(dataDir, { recursive: true });
   await mkdir(path.join(dataDir, 'downloads'), { recursive: true });
   await mkdir(path.join(dataDir, 'work'), { recursive: true });

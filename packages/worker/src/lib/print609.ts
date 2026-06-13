@@ -34,7 +34,10 @@ export async function uploadR2ObjectTo609(
   });
   const rawSession: unknown = await sessionResponse.json().catch(() => ({ error: `print_handoff_${sessionResponse.status}` }));
   const session = isRecord(rawSession) ? rawSession : { error: `print_handoff_${sessionResponse.status}` };
-  if (!sessionResponse.ok) throw new Error(typeof session.error === 'string' ? session.error : `print_handoff_${sessionResponse.status}`);
+  if (!sessionResponse.ok) {
+    const detail = typeof session.error === 'string' ? session.error : `status_${sessionResponse.status}`;
+    throw new Error(`print_session_failed:${detail}`);
+  }
   const uploadUrl = typeof session.upload_url === 'string' ? session.upload_url : '';
   const notifyUrl = typeof session.notify_url === 'string' ? session.notify_url : '';
   const handoffToken = typeof session.handoff_token === 'string' ? session.handoff_token : '';
@@ -42,7 +45,7 @@ export async function uploadR2ObjectTo609(
   const printDocumentId = typeof session.document_id === 'string' ? session.document_id : '';
   const uploadHeaders = isRecord(session.upload_headers) ? session.upload_headers : { 'Content-Type': mimeType };
   if (!uploadUrl || !notifyUrl || !handoffToken || !documentToken || !printDocumentId) {
-    throw new Error('print_handoff_payload_invalid');
+    throw new Error('print_session_failed:payload_invalid');
   }
   const uploadResponse = await fetch(uploadUrl, {
     method: 'PUT',

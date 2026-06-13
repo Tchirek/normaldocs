@@ -174,6 +174,10 @@ export async function printEditorSession(sessionId: string, token: string) {
   });
 }
 
+export async function getEditorHealth() {
+  return request<{ ok: boolean; configured: boolean; origin: string | null; status?: number; error?: string }>('/api/editor/health');
+}
+
 export function absoluteApiUrl(path: string): string {
   return apiUrl(path);
 }

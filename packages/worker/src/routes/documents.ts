@@ -113,29 +113,42 @@ documentsRoute.get('/', async (c) => {
   const viewerId = viewerIdFromHeader(c.req.raw);
 
   let rows: DocumentRow[] = [];
+  let total = 0;
   if (q) {
     const parts = q.replace(/["*]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
     const ftsQuery = parts.map((part) => `${part}*`).join(' ') || q;
-    const result = await c.env.DB.prepare(
+    const [result, count] = await Promise.all([
+      c.env.DB.prepare(
       `SELECT d.* FROM document_fts f
        JOIN documents d ON d.id = f.document_id
        WHERE document_fts MATCH ?
        ORDER BY rank
        LIMIT ? OFFSET ?`
-    ).bind(ftsQuery, limit, offset).all<DocumentRow>();
+      ).bind(ftsQuery, limit, offset).all<DocumentRow>(),
+      c.env.DB.prepare(
+        `SELECT COUNT(*) AS total FROM document_fts
+         WHERE document_fts MATCH ?`
+      ).bind(ftsQuery).first<{ total: number }>()
+    ]);
     rows = result.results || [];
+    total = count?.total || 0;
   } else {
-    const result = await c.env.DB.prepare(
+    const [result, count] = await Promise.all([
+      c.env.DB.prepare(
       `SELECT * FROM documents
        ORDER BY uploaded_at DESC, id DESC
        LIMIT ? OFFSET ?`
-    ).bind(limit, offset).all<DocumentRow>();
+      ).bind(limit, offset).all<DocumentRow>(),
+      c.env.DB.prepare('SELECT COUNT(*) AS total FROM documents').first<{ total: number }>()
+    ]);
     rows = result.results || [];
+    total = count?.total || 0;
   }
 
   return c.json({
     items: await serializeRows(c.env, rows, viewerId),
-    nextCursor: rows.length === limit ? offset + rows.length : null
+    nextCursor: rows.length === limit ? offset + rows.length : null,
+    total
   });
 });
 

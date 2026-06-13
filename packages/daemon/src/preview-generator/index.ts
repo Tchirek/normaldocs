@@ -30,6 +30,7 @@ interface PdfInfo {
   aspectRatio: number;
   thumbPath: string;
   blurUpBase64: string;
+  pages: Array<{ index: number; widthPt: number; heightPt: number }>;
 }
 
 const A4_RATIO = 210 / 297;
@@ -60,7 +61,9 @@ async function generatePdfPreview(pdfPath: string, workDir: string, kind: Previe
     version: 1,
     kind,
     previewCount: info.pageCount,
-    pdf: true
+    pdf: true,
+    paper: paperFromRatio(info.aspectRatio),
+    pages: info.pages
   };
   const manifestPath = path.join(workDir, 'manifest.json');
   await writeJson(manifestPath, manifest);
@@ -115,6 +118,7 @@ async function generateDocxPreview(inputPath: string, workDir: string): Promise<
     kind: 'docx-html',
     previewCount: 1,
     html: true,
+    paper: { widthMm: 210, heightMm: 297, orientation: 'portrait' },
     messages: htmlResult.messages.map((message) => String(message.message)).slice(0, 12)
   });
   return {
@@ -149,6 +153,7 @@ async function generateLegacyDocPreview(inputPath: string, workDir: string): Pro
     kind: 'docx-html',
     previewCount: 1,
     html: true,
+    paper: { widthMm: 210, heightMm: 297, orientation: 'portrait' },
     source: 'legacy-doc-text'
   });
   return {
@@ -195,6 +200,7 @@ async function generateWorkbookPreview(inputPath: string, workDir: string): Prom
     version: 1,
     kind: 'xlsx-table',
     previewCount: sheetPaths.length,
+    paper: workbookPaper(sheetSummaries[0]?.cols || 0),
     sheets: sheetSummaries
   });
   return {
@@ -214,6 +220,13 @@ async function renderPdfThumb(pdfPath: string, thumbPath: string): Promise<PdfIn
   const pdf = await pdfjs.getDocument({ data: bytes, disableWorker: true }).promise;
   const page = await pdf.getPage(1);
   const baseViewport = page.getViewport({ scale: 1 });
+  const pages: Array<{ index: number; widthPt: number; heightPt: number }> = [];
+  for (let index = 1; index <= pdf.numPages; index += 1) {
+    const current = index === 1 ? page : await pdf.getPage(index);
+    const viewport = current.getViewport({ scale: 1 });
+    pages.push({ index, widthPt: viewport.width, heightPt: viewport.height });
+    if (index !== 1) current.cleanup?.();
+  }
   const scale = Math.min(2.4, 900 / Math.max(1, baseViewport.width));
   const viewport = page.getViewport({ scale });
   const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
@@ -227,7 +240,8 @@ async function renderPdfThumb(pdfPath: string, thumbPath: string): Promise<PdfIn
     pageCount: pdf.numPages,
     aspectRatio: baseViewport.width && baseViewport.height ? baseViewport.width / baseViewport.height : A4_RATIO,
     thumbPath,
-    blurUpBase64: await blurDataUrl(thumbPath)
+    blurUpBase64: await blurDataUrl(thumbPath),
+    pages
   };
 }
 
@@ -332,4 +346,16 @@ function escapeXml(value: string): string {
 
 async function writeJson(filePath: string, value: unknown): Promise<void> {
   await writeFile(filePath, `${JSON.stringify(value)}\n`, 'utf8');
+}
+
+function paperFromRatio(ratio: number): { widthMm: number; heightMm: number; orientation: 'portrait' | 'landscape' } {
+  return ratio >= 1
+    ? { widthMm: 297, heightMm: 210, orientation: 'landscape' }
+    : { widthMm: 210, heightMm: 297, orientation: 'portrait' };
+}
+
+function workbookPaper(cols: number): { widthMm: number; heightMm: number; orientation: 'portrait' | 'landscape' } {
+  return cols > 8
+    ? { widthMm: 297, heightMm: 210, orientation: 'landscape' }
+    : { widthMm: 210, heightMm: 297, orientation: 'portrait' };
 }

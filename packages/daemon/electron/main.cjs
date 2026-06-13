@@ -1,23 +1,61 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell } = require('electron');
 const { spawn, spawnSync } = require('node:child_process');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 
 const isBuilt = path.basename(path.dirname(__dirname)) === 'dist';
 const projectRoot = isBuilt ? path.resolve(__dirname, '..', '..') : path.resolve(__dirname, '..');
-require('dotenv').config({ path: path.join(projectRoot, '.env') });
+const workspaceRoot = findWorkspaceRoot(projectRoot);
+const portableConfig = loadPortableConfig();
+for (const envPath of [path.join(workspaceRoot, '.env'), path.join(projectRoot, '.env')]) {
+  require('dotenv').config({ path: envPath });
+}
 
 let win = null;
 let child = null;
+let tunnel = null;
 const lines = [];
 
+function findWorkspaceRoot(start) {
+  let current = path.resolve(start);
+  for (;;) {
+    const candidate = path.join(current, 'package.json');
+    try {
+      const text = readFileSync(candidate, 'utf8');
+      if (text.includes('"workspaces"') && text.includes('packages/daemon')) return current;
+    } catch {
+      // Keep walking.
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return path.resolve(start, '..', '..');
+    current = parent;
+  }
+}
+
+function loadPortableConfig() {
+  const candidates = [
+    path.join(path.dirname(process.execPath), 'normaldocs-daemon.config.json'),
+    path.join(projectRoot, 'normaldocs-daemon.config.json'),
+    path.join(workspaceRoot, 'normaldocs-daemon.config.json')
+  ];
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(readFileSync(candidate, 'utf8'));
+    } catch {
+      // Optional private config.
+    }
+  }
+  return {};
+}
+
 function env(name, fallback = '') {
-  const value = process.env[name];
-  return value && value.trim() ? value.trim() : fallback;
+  const value = process.env[name] || portableConfig[name] || portableConfig[name.replace(/^NORMALDOCS_/, '').toLowerCase()];
+  const text = value === undefined || value === null ? '' : String(value);
+  return text.trim() ? text.trim() : fallback;
 }
 
 function resolvedDataDir() {
-  return path.resolve(projectRoot, env('NORMALDOCS_DATA_DIR', '.normaldocs-data'));
+  return path.resolve(workspaceRoot, env('NORMALDOCS_DATA_DIR', '.normaldocs-data'));
 }
 
 function commandPath(command) {
@@ -66,6 +104,7 @@ function diagnostics() {
   const libreOfficeBin = resolveLibreOfficeLabel();
   return {
     projectRoot,
+    workspaceRoot,
     workerOrigin,
     deviceId,
     dataDir,
@@ -99,6 +138,9 @@ function startDaemon() {
     windowsHide: true
   });
   push(`[gui] starting daemon via ${useBuiltCore ? 'dist/index.js' : 'npm run dev:core'}`);
+  if (!env('NORMALDOCS_DAEMON_SECRET')) {
+    push('[gui] NORMALDOCS_DAEMON_SECRET is missing; the Worker will reject sync requests.', 'error');
+  }
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
   child.stdout.on('data', (chunk) => chunk.split(/\r?\n/).forEach((line) => push(line, 'info')));
@@ -111,8 +153,10 @@ function startDaemon() {
   child.on('exit', (code, signal) => {
     push(`[gui] daemon exited code=${code ?? 'null'} signal=${signal ?? 'null'}`, code === 0 ? 'info' : 'warn');
     child = null;
+    stopTunnel();
     win?.webContents.send('daemon:status', status());
   });
+  startTunnel();
   win?.webContents.send('daemon:status', status());
   return status();
 }
@@ -122,8 +166,65 @@ function stopDaemon() {
   push('[gui] stopping daemon process');
   child.kill();
   child = null;
+  stopTunnel();
   win?.webContents.send('daemon:status', status());
   return status();
+}
+
+function cloudflaredPath() {
+  const configured = env('NORMALDOCS_CLOUDFLARED_BIN');
+  if (configured && existsSync(configured)) return configured;
+  const bundled = path.join(projectRoot, 'vendor', 'cloudflared', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
+  if (existsSync(bundled)) return bundled;
+  const fromPath = commandPath('cloudflared');
+  return fromPath || null;
+}
+
+function startTunnel() {
+  if (tunnel || env('NORMALDOCS_QUICK_TUNNEL', 'true') === 'false') return;
+  const bin = cloudflaredPath();
+  if (!bin) {
+    push('[tunnel] cloudflared not found; local sync still works over outbound HTTPS.', 'warn');
+    return;
+  }
+  const localPort = Number(env('NORMALDOCS_LOCAL_PORT', '8792'));
+  tunnel = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${localPort}`], { windowsHide: true });
+  push(`[tunnel] starting Quick Tunnel for http://127.0.0.1:${localPort}`);
+  tunnel.stdout?.setEncoding('utf8');
+  tunnel.stderr?.setEncoding('utf8');
+  const parse = (chunk) => String(chunk).split(/\r?\n/).forEach((line) => {
+    push(line, 'info');
+    const match = line.match(/https:\/\/[-a-z0-9.]+\.trycloudflare\.com/i);
+    if (match) void publishTunnelUrl(match[0]);
+  });
+  tunnel.stdout?.on('data', parse);
+  tunnel.stderr?.on('data', parse);
+  tunnel.on('exit', (code, signal) => {
+    push(`[tunnel] exited code=${code ?? 'null'} signal=${signal ?? 'null'}`, 'warn');
+    tunnel = null;
+  });
+}
+
+function stopTunnel() {
+  if (!tunnel) return;
+  tunnel.kill();
+  tunnel = null;
+}
+
+async function publishTunnelUrl(url) {
+  const workerOrigin = env('NORMALDOCS_WORKER_ORIGIN', 'https://api.docs.tchirek.top').replace(/\/+$/, '');
+  const secret = env('NORMALDOCS_DAEMON_SECRET');
+  if (!secret) return;
+  try {
+    const response = await fetch(`${workerOrigin}/api/sync/tunnel-url`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+    push(response.ok ? `[tunnel] published ${url}` : `[tunnel] publish failed: ${response.status}`, response.ok ? 'info' : 'warn');
+  } catch (error) {
+    push(`[tunnel] publish failed: ${error.message}`, 'warn');
+  }
 }
 
 async function restartDaemon() {
@@ -339,6 +440,7 @@ function pageHtml() {
 }
 
 function createWindow() {
+  Menu.setApplicationMenu(null);
   win = new BrowserWindow({
     width: 940,
     height: 760,
@@ -346,6 +448,7 @@ function createWindow() {
     minHeight: 560,
     title: 'NormalDocs Daemon',
     backgroundColor: '#f7f6f2',
+    icon: path.join(projectRoot, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

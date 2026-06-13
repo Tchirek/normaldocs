@@ -1,6 +1,27 @@
 export type DocumentStatus = 'uploading' | 'pending' | 'processing' | 'ready' | 'failed';
 export type PreviewKind = 'pdf' | 'docx-html' | 'xlsx-table' | 'pptx-pdf' | 'office-pdf';
 
+export interface PaperInfo {
+  widthMm: number;
+  heightMm: number;
+  orientation: 'portrait' | 'landscape';
+}
+
+export interface PreviewManifestPage {
+  index: number;
+  widthPt: number;
+  heightPt: number;
+}
+
+export interface PreviewManifest {
+  version: number;
+  kind: PreviewKind;
+  previewCount: number;
+  paper?: PaperInfo;
+  pages?: PreviewManifestPage[];
+  sheets?: Array<{ index: number; name: string; rows: number; cols: number }>;
+}
+
 export interface DocumentItem {
   id: string;
   filename: string;
@@ -31,6 +52,7 @@ export interface DocumentItem {
 export interface DocumentListResponse {
   items: DocumentItem[];
   nextCursor: number | null;
+  total: number;
 }
 
-export type LightboxPhase = 'closed' | 'opening' | 'open' | 'closing' | 'handoff';
+export type LightboxPhase = 'closed' | 'opening' | 'reader-loading' | 'open' | 'closing' | 'handoff';

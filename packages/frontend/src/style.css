@@ -639,7 +639,7 @@ img {
   overflow: hidden;
   color: white;
   user-select: none;
-  touch-action: none;
+  touch-action: auto;
 }
 
 .lightbox-scrim {
@@ -652,11 +652,16 @@ img {
 
 .lightbox-stage {
   position: absolute;
+  inset: 0;
   z-index: 2;
   overflow: hidden;
   background: transparent;
-  will-change: transform, width, height, border-radius;
-  transform-origin: center center;
+  width: 100vw;
+  height: 100dvh;
+  will-change: transform, border-radius;
+  transform-origin: top left;
+  backface-visibility: hidden;
+  contain: layout paint size;
 }
 
 .lightbox-placeholder,
@@ -667,6 +672,10 @@ img {
   height: 100%;
   pointer-events: none;
   user-select: none;
+}
+
+#lightbox.gesture-close {
+  touch-action: none;
 }
 
 .lightbox-placeholder {
@@ -682,54 +691,117 @@ img {
   transform: translateZ(0);
 }
 
-.pdf-preview-scroll,
-.sheet-preview,
-.docx-preview-frame,
-.document-preview-empty {
+.document-reader {
   position: absolute;
   inset: 0;
   z-index: 3;
-  width: 100%;
-  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 74px max(18px, calc((100vw - 1040px) / 2)) 104px;
+  color: #171717;
+  text-align: left;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
 }
 
-.pdf-preview-scroll {
-  overflow: auto;
-  padding: 74px max(18px, calc((100vw - 1040px) / 2)) 96px;
-  text-align: center;
-  -webkit-overflow-scrolling: touch;
+.document-reader-header {
+  position: sticky;
+  top: -58px;
+  z-index: 5;
+  display: flex;
+  width: min(980px, calc(100vw - 44px));
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 auto 12px;
+  padding: 0 2px;
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.paper-page {
+  position: relative;
+  width: min(980px, calc(100vw - 44px));
+  min-height: 180px;
+  margin: 0 auto 18px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #fffefa;
+  color: #181818;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.36);
+}
+
+.pdf-paper {
+  display: grid;
+  place-items: stretch;
+  background: white;
 }
 
 .pdf-preview-page {
   display: block;
-  max-width: 100%;
-  height: auto;
-  margin: 0 auto 18px;
-  border-radius: 5px;
+  width: 100%;
+  height: 100%;
   background: white;
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.36);
 }
 
-.docx-preview-frame {
-  border: 0;
-  background: #f8f6ef;
+.docx-paper {
+  min-height: min(1320px, calc((100vw - 44px) * 1.4142));
+  overflow: visible;
+}
+
+.docx-paper-body {
+  min-height: 100%;
+  padding: clamp(34px, 7vw, 76px);
+  color: #161616;
+  font: 15px/1.72 Georgia, "Times New Roman", "Noto Serif SC", serif;
+}
+
+.docx-paper-body h1,
+.docx-paper-body h2,
+.docx-paper-body h3 {
+  margin: 0 0 0.76em;
+  color: #101010;
+  line-height: 1.22;
+}
+
+.docx-paper-body p {
+  margin: 0 0 0.78em;
+}
+
+.docx-paper-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+  font-family: "DM Sans", system-ui, sans-serif;
+  font-size: 12px;
+}
+
+.docx-paper-body td,
+.docx-paper-body th {
+  border: 1px solid #ded8cb;
+  padding: 6px 8px;
 }
 
 .sheet-preview {
-  display: grid;
-  grid-template-rows: auto 1fr;
-  overflow: hidden;
-  background: #f7f6f0;
-  color: #161616;
+  display: block;
 }
 
 .sheet-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 6;
   display: flex;
+  width: min(980px, calc(100vw - 44px));
   gap: 7px;
   overflow-x: auto;
-  padding: 72px 22px 12px;
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08);
+  margin: 0 auto 12px;
+  padding: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
 }
 
 .sheet-tabs button {
@@ -737,7 +809,7 @@ img {
   flex: 0 0 auto;
   border-radius: 999px;
   padding: 0 12px;
-  background: rgba(0, 0, 0, 0.06);
+  background: rgba(255, 255, 255, 0.72);
   color: #333;
   font-size: 12px;
 }
@@ -747,9 +819,15 @@ img {
   color: white;
 }
 
+.sheet-paper {
+  background: #fffefa;
+}
+
 .sheet-table-wrap {
+  width: 100%;
+  height: 100%;
   overflow: auto;
-  padding: 18px 22px 96px;
+  padding: 22px;
 }
 
 .sheet-table {
@@ -757,7 +835,6 @@ img {
   border-spacing: 0;
   min-width: 100%;
   background: white;
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.14);
   font-size: 12px;
 }
 
@@ -780,11 +857,49 @@ img {
   font-weight: 700;
 }
 
-.document-preview-empty {
+.sheet-loading {
   display: grid;
+  min-height: 240px;
   place-items: center;
-  color: rgba(255, 255, 255, 0.74);
-  font-size: 13px;
+  color: #777;
+}
+
+.paper-skeleton {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  padding: clamp(34px, 7vw, 76px);
+}
+
+.paper-skeleton div {
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ece8dc, #f7f4ea, #ece8dc);
+  background-size: 180% 100%;
+  animation: reader-shimmer 1.2s linear infinite;
+}
+
+.paper-skeleton div:nth-child(1) {
+  width: 42%;
+  height: 20px;
+}
+
+.paper-skeleton div:nth-child(2) {
+  width: 86%;
+}
+
+.paper-skeleton div:nth-child(3) {
+  width: 68%;
+}
+
+.paper-skeleton span {
+  margin-top: 8px;
+  color: #8a8579;
+  font-size: 12px;
+}
+
+@keyframes reader-shimmer {
+  to { background-position: -180% 0; }
 }
 
 .lightbox-control,
@@ -1016,6 +1131,25 @@ img {
   text-align: center;
 }
 
+.app-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(22px, calc(env(safe-area-inset-bottom) + 18px));
+  z-index: 12000;
+  max-width: min(520px, calc(100vw - 36px));
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: rgba(24, 24, 24, 0.92);
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: center;
+  transform: translateX(-50%);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+
 .pin-overlay {
   position: fixed;
   inset: 0;
@@ -1192,5 +1326,20 @@ img {
 
   .lightbox-nav {
     display: none;
+  }
+
+  .document-reader {
+    padding: 68px 13px 96px;
+  }
+
+  .document-reader-header,
+  .paper-page,
+  .sheet-tabs {
+    width: min(100%, calc(100vw - 26px));
+  }
+
+  .docx-paper-body {
+    padding: 30px 24px;
+    font-size: 14px;
   }
 }

@@ -6,7 +6,15 @@ import { useLightboxMachine } from './features/lightbox/useLightboxMachine';
 import { openPrintHandoff } from './features/print/printHandoff';
 import { SelectionBar } from './features/selection/SelectionBar';
 import { UploadButton } from './features/upload/UploadButton';
-import { absoluteApiUrl, clearDeleteToken, deleteDocument, getDeleteToken, listDocuments, requestDeleteToken, retryDocument } from './lib/api';
+import {
+  absoluteApiUrl,
+  clearDeleteToken,
+  deleteDocument,
+  getDeleteToken,
+  listDocuments,
+  requestDeleteToken,
+  retryDocument
+} from './lib/api';
 import type { DocumentItem } from './types/document';
 
 const MASONRY_GAP = 3;
@@ -15,6 +23,7 @@ type SelectionEntry = 'toolbar' | 'checkbox' | null;
 export function App() {
   const [items, setItems] = useState<DocumentItem[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
+  const [totalCount, setTotalCount] = useState(0);
   const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -22,21 +31,39 @@ export function App() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectionEntry, setSelectionEntry] = useState<SelectionEntry>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [allServerSelected, setAllServerSelected] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletePin, setDeletePin] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [columnCount, setColumnCount] = useState(() => getColumnCount());
+  const [toast, setToast] = useState<string | null>(null);
   const [lightbox, dispatchLightbox] = useLightboxMachine();
 
   const cursorRef = useRef<number | null>(null);
   const loadingRef = useRef(false);
   const queryRef = useRef('');
   const selectAllSnapshotRef = useRef<Set<string> | null>(null);
-  const selectedCount = selected.size;
+  const toastTimerRef = useRef<number | null>(null);
+
+  const selectedCount = allServerSelected ? Math.max(totalCount, selected.size) : selected.size;
   const selectedItems = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected]);
-  const printCandidate = selectedItems.length === 1 && selectedItems[0].status === 'ready' ? selectedItems[0] : null;
+  const printCandidate = !allServerSelected && selectedItems.length === 1 && selectedItems[0].status === 'ready' ? selectedItems[0] : null;
   const activeIndex = useMemo(() => items.findIndex((item) => item.id === lightbox.item?.id), [items, lightbox.item?.id]);
+
+  const showToast = useCallback((message: string) => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    setToast(message);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelected(new Set());
+    setSelectionMode(false);
+    setSelectionEntry(null);
+    setAllServerSelected(false);
+    selectAllSnapshotRef.current = null;
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,7 +71,7 @@ export function App() {
       try {
         await document.fonts?.load('400 14px "Bungee"');
       } catch {
-        // Font loading failure should not block the application shell forever.
+        // Keep the shell usable even if the display font cannot be fetched.
       }
       if (!cancelled) setBrandReady(true);
     };
@@ -85,19 +112,32 @@ export function App() {
     try {
       const page = await listDocuments(reset ? null : cursorRef.current, queryRef.current);
       setItems((current) => reset ? page.items : mergeDocuments(current, page.items));
+      setTotalCount(page.total ?? page.items.length);
       cursorRef.current = page.nextCursor;
       setCursor(page.nextCursor);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '文档列表加载失败。');
     } finally {
       loadingRef.current = false;
       setLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     cursorRef.current = null;
     setCursor(null);
+    clearSelection();
     void loadPage(true);
-  }, [loadPage, query]);
+  }, [clearSelection, loadPage, query]);
+
+  useEffect(() => {
+    if (!allServerSelected) return;
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const item of items) next.add(item.id);
+      return next;
+    });
+  }, [allServerSelected, items]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -112,14 +152,8 @@ export function App() {
 
   const upsertItem = (patched: DocumentItem) => {
     setItems((current) => upsertDocument(current, patched));
+    setTotalCount((current) => Math.max(current, items.some((item) => item.id === patched.id) ? current : current + 1));
     if (lightbox.item?.id === patched.id) dispatchLightbox({ type: 'SWITCH', item: patched });
-  };
-
-  const clearSelection = () => {
-    setSelected(new Set());
-    setSelectionMode(false);
-    setSelectionEntry(null);
-    selectAllSnapshotRef.current = null;
   };
 
   const toggleSelection = (id: string) => {
@@ -128,45 +162,53 @@ export function App() {
       setSelectionMode(true);
       setSelectionEntry('checkbox');
     }
+    setAllServerSelected(false);
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       selectAllSnapshotRef.current = null;
       if (next.size === 0 && entry === 'checkbox') {
-        window.queueMicrotask(() => {
-          setSelectionMode(false);
-          setSelectionEntry(null);
-        });
+        setSelectionMode(false);
+        setSelectionEntry(null);
       }
       return next;
     });
   };
 
   const selectAll = () => {
-    if (items.length === 0) return;
+    if (totalCount === 0) return;
     setSelectionMode(true);
     setSelectionEntry((entry) => entry ?? 'toolbar');
-    setSelected((current) => {
-      const allSelected = current.size === items.length && items.every((item) => current.has(item.id));
-      if (allSelected && selectAllSnapshotRef.current) {
-        const restored = new Set(selectAllSnapshotRef.current);
-        selectAllSnapshotRef.current = null;
-        if (restored.size === 0 && selectionEntry === 'checkbox') {
-          window.queueMicrotask(() => {
-            setSelectionMode(false);
-            setSelectionEntry(null);
-          });
-        }
-        return restored;
+    if (allServerSelected) {
+      const restored = new Set(selectAllSnapshotRef.current || []);
+      selectAllSnapshotRef.current = null;
+      setAllServerSelected(false);
+      setSelected(restored);
+      if (restored.size === 0 && selectionEntry === 'checkbox') {
+        setSelectionMode(false);
+        setSelectionEntry(null);
       }
-      selectAllSnapshotRef.current = new Set(current);
-      return new Set(items.map((item) => item.id));
-    });
+      return;
+    }
+    selectAllSnapshotRef.current = new Set(selected);
+    setAllServerSelected(true);
+    setSelected(new Set(items.map((item) => item.id)));
   };
+
+  const printDocument = useCallback(async (id: string) => {
+    try {
+      await openPrintHandoff(id);
+    } catch (error) {
+      showToast(printErrorText(error));
+    }
+  }, [showToast]);
 
   const downloadSelected = () => {
     const docs = items.filter((item) => selected.has(item.id));
+    if (allServerSelected && selected.size < totalCount) {
+      showToast('正在下载已加载的文档；完整打包下载稍后接入。');
+    }
     docs.forEach((item, index) => {
       window.setTimeout(() => {
         const link = document.createElement('a');
@@ -198,6 +240,7 @@ export function App() {
       }
       if (deleted.length > 0) {
         setItems((current) => current.filter((item) => !deleted.includes(item.id)));
+        setTotalCount((current) => Math.max(0, current - deleted.length));
         setSelected((current) => {
           const next = new Set(current);
           for (const id of deleted) next.delete(id);
@@ -249,7 +292,7 @@ export function App() {
           <span className="brand-normal">Normal</span><span className="brand-docs">Docs</span>
         </button>
 
-        <form className="toolbar-search" role="search" onSubmit={(event) => event.preventDefault()}>
+        <form className={`toolbar-search ${queryInput ? 'has-value' : ''}`} role="search" onSubmit={(event) => event.preventDefault()}>
           <Search size={15} strokeWidth={1.9} aria-hidden="true" />
           <input
             value={queryInput}
@@ -302,7 +345,7 @@ export function App() {
                     }}
                     onToggleSelect={toggleSelection}
                     onRetry={(id) => retryDocument(id).then(() => loadPage(true))}
-                    onPrint={(id) => void openPrintHandoff(id)}
+                    onPrint={(id) => void printDocument(id)}
                   />
                 ))}
               </div>
@@ -312,8 +355,8 @@ export function App() {
 
         {items.length === 0 && !loading && (
           <div className="empty-state">
-            <p>还没有文档</p>
-            <span>上传 PDF、Word、PPT 或 Excel，daemon 上线后会自动生成预览。</span>
+            <p>No documents yet</p>
+            <span>Upload PDF, Word, PowerPoint, or Excel files. The daemon will generate previews automatically.</span>
           </div>
         )}
 
@@ -323,13 +366,13 @@ export function App() {
       <SelectionBar
         visible={selectionMode || selectedCount > 0}
         count={selectedCount}
-        total={items.length}
+        total={totalCount}
         onClear={clearSelection}
         onSelectAll={selectAll}
         onDownload={downloadSelected}
         onDelete={requestDelete}
         onPrint={() => {
-          if (printCandidate) void openPrintHandoff(printCandidate.id);
+          if (printCandidate) void printDocument(printCandidate.id);
         }}
         printVisible={Boolean(printCandidate)}
       />
@@ -361,12 +404,14 @@ export function App() {
           onClose={() => dispatchLightbox({ type: 'CLOSE' })}
           onClosed={() => dispatchLightbox({ type: 'CLOSED' })}
           onPatched={upsertItem}
+          onNotice={showToast}
           onSwitch={(direction) => {
             const next = items[activeIndex + direction];
             if (next) dispatchLightbox({ type: 'SWITCH', item: next });
           }}
         />
       )}
+      {toast && <div className="app-toast" role="status">{toast}</div>}
     </main>
   );
 }
@@ -391,7 +436,7 @@ function DeletePinDialog({
   return (
     <div className="pin-overlay" role="dialog" aria-modal="true" aria-label="Delete documents">
       <form className="pin-panel" onSubmit={onSubmit}>
-        <h2>删除 {selectedCount} 份文档</h2>
+        <h2>Delete {selectedCount} documents</h2>
         <input
           autoFocus
           type="password"
@@ -402,8 +447,8 @@ function DeletePinDialog({
         />
         {error && <span className="pin-error">{error}</span>}
         <div className="pin-actions">
-          <button type="button" onClick={onCancel} disabled={busy}>取消</button>
-          <button type="submit" disabled={busy || !pin.trim()}>{busy ? '删除中' : '确认'}</button>
+          <button type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button type="submit" disabled={busy || !pin.trim()}>{busy ? 'Deleting...' : 'Confirm'}</button>
         </div>
       </form>
     </div>
@@ -447,7 +492,17 @@ function upsertDocument(current: DocumentItem[], incoming: DocumentItem): Docume
 }
 
 function deleteErrorText(message: string): string {
-  if (message.includes('delete_auth_not_configured')) return '删除密钥尚未配置。';
-  if (message.includes('unauthorized')) return '删除密钥不正确或已过期。';
-  return '删除失败，请稍后重试。';
+  if (message.includes('delete_auth_not_configured')) return 'Delete key is not configured.';
+  if (message.includes('unauthorized')) return 'Delete key is incorrect or expired.';
+  return 'Delete failed. Please try again later.';
+}
+
+function printErrorText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('print_handoff_not_configured')) return '打印服务还没有配置 609 handoff secret。';
+  if (message.includes('document_not_ready')) return '文档还没准备好，稍后再试。';
+  if (message.includes('print_session_failed')) return '609 打印会话创建失败。';
+  if (message.includes('print_upload_failed')) return '发送到 609 的文件上传失败。';
+  if (message.includes('print_notify_failed')) return '609 打印通知失败。';
+  return '发送到 609 失败，请稍后重试。';
 }
