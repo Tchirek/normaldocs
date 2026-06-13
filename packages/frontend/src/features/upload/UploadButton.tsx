@@ -15,7 +15,17 @@ export function UploadButton({ onUploaded }: { onUploaded: (item: DocumentItem) 
         onChange={async (event) => {
           const files = Array.from(event.currentTarget.files || []);
           event.currentTarget.value = '';
-          for (const file of files) onUploaded(await uploadDocument(file));
+          for (const file of files) {
+            try {
+              const finalItem = await uploadDocument(file, {
+                onOptimistic: onUploaded,
+                onFailed: onUploaded
+              });
+              onUploaded(finalItem);
+            } catch (error) {
+              console.warn('[normaldocs] upload failed', error);
+            }
+          }
         }}
         multiple
       />

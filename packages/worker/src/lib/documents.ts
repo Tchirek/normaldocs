@@ -12,6 +12,16 @@ export const ALLOWED_MIME = new Set([
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 ]);
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+const GENERIC_MIME = new Set(['', 'application/octet-stream', 'binary/octet-stream']);
+const MIME_BY_EXT = new Map([
+  ['pdf', 'application/pdf'],
+  ['doc', 'application/msword'],
+  ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ['ppt', 'application/vnd.ms-powerpoint'],
+  ['pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+  ['xls', 'application/vnd.ms-excel'],
+  ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
+]);
 
 export function safeFilename(value: string): string {
   return value
@@ -24,6 +34,18 @@ export function safeFilename(value: string): string {
 export function extensionFromFilename(filename: string): string {
   const match = filename.toLowerCase().match(/\.([a-z0-9]+)$/);
   return match?.[1] || '';
+}
+
+export function mimeForExtension(ext: string): string | null {
+  return MIME_BY_EXT.get(ext) || null;
+}
+
+export function normalizeUploadMime(ext: string, declaredMime: string): string | null {
+  const normalized = declaredMime.trim().toLowerCase();
+  const byExt = mimeForExtension(ext);
+  if (!byExt) return null;
+  if (GENERIC_MIME.has(normalized)) return byExt;
+  return ALLOWED_MIME.has(normalized) ? normalized : null;
 }
 
 export function normalizeTags(tags: string[] | null | undefined): string | null {

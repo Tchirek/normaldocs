@@ -3,8 +3,11 @@ import type { DocumentRow, Env, Variables } from '../types';
 import { documentLikeInfo, getDocument, parseTags, serializeDocument } from '../lib/documents';
 import { emitRuntimeEvent } from '../lib/runtime';
 import { viewerIdFromHeader } from '../lib/security';
+import { requireDeleteToken } from './auth';
 
 export const documentsRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+const UPLOAD_SESSION_TTL_MS = 15 * 60 * 1000;
 
 function clampLimit(value: string | null): number {
   const parsed = value ? Number.parseInt(value, 10) : 36;
@@ -42,7 +45,28 @@ async function serializeRows(env: Env, rows: DocumentRow[], viewerId: string | n
   });
 }
 
+async function markStaleUploads(env: Env): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE documents
+     SET status = 'failed',
+         error_message = 'upload session expired before R2 confirmation'
+     WHERE status = 'uploading' AND uploaded_at < ?`
+  ).bind(Date.now() - UPLOAD_SESSION_TTL_MS).run();
+}
+
+function r2KeysForDocument(row: DocumentRow): string[] {
+  const keys = new Set<string>();
+  keys.add(row.r2_key_original);
+  if (row.r2_key_thumb) keys.add(row.r2_key_thumb);
+  if (row.r2_key_pdf) keys.add(row.r2_key_pdf);
+  if (row.r2_key_web_prefix && row.page_count) {
+    for (let page = 1; page <= row.page_count; page += 1) keys.add(`${row.r2_key_web_prefix}/page-${page}.webp`);
+  }
+  return Array.from(keys).filter(Boolean);
+}
+
 documentsRoute.get('/', async (c) => {
+  await markStaleUploads(c.env);
   const url = new URL(c.req.url);
   const limit = clampLimit(url.searchParams.get('limit'));
   const cursor = Number.parseInt(url.searchParams.get('cursor') || '0', 10);
@@ -78,6 +102,7 @@ documentsRoute.get('/', async (c) => {
 });
 
 documentsRoute.get('/:id', async (c) => {
+  await markStaleUploads(c.env);
   const viewerId = viewerIdFromHeader(c.req.raw);
   const row = await getDocument(c.env, c.req.param('id'));
   if (!row) return c.json({ error: 'document_not_found' }, 404);
@@ -109,4 +134,28 @@ documentsRoute.post('/:id/retry', async (c) => {
   if ((result.meta.changes || 0) === 0) return c.json({ error: 'not_retryable' }, 409);
   await emitRuntimeEvent(c.env, 'document:pending', { documentId });
   return c.json({ ok: true });
+});
+
+documentsRoute.delete('/:id', async (c) => {
+  const authError = await requireDeleteToken(c.env, c.req.raw);
+  if (authError) return authError;
+
+  const documentId = c.req.param('id');
+  const row = await getDocument(c.env, documentId);
+  if (!row) return c.json({ error: 'document_not_found' }, 404);
+
+  const keys = r2KeysForDocument(row);
+  if (keys.length > 0) await c.env.R2.delete(keys);
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM document_comment_likes WHERE comment_id IN (SELECT id FROM document_comments WHERE document_id = ?)').bind(documentId),
+    c.env.DB.prepare('DELETE FROM document_comments WHERE document_id = ?').bind(documentId),
+    c.env.DB.prepare('DELETE FROM document_likes WHERE document_id = ?').bind(documentId),
+    c.env.DB.prepare('DELETE FROM document_like_counts WHERE document_id = ?').bind(documentId),
+    c.env.DB.prepare('DELETE FROM document_fts WHERE document_id = ?').bind(documentId),
+    c.env.DB.prepare('DELETE FROM print_handoffs WHERE document_id = ?').bind(documentId),
+    c.env.DB.prepare('DELETE FROM documents WHERE id = ?').bind(documentId)
+  ]);
+
+  return c.json({ ok: true, id: documentId });
 });

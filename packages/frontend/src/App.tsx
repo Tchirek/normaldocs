@@ -6,7 +6,7 @@ import { useLightboxMachine } from './features/lightbox/useLightboxMachine';
 import { openPrintHandoff } from './features/print/printHandoff';
 import { SelectionBar } from './features/selection/SelectionBar';
 import { UploadButton } from './features/upload/UploadButton';
-import { absoluteApiUrl, listDocuments, retryDocument } from './lib/api';
+import { absoluteApiUrl, clearDeleteToken, deleteDocument, getDeleteToken, listDocuments, requestDeleteToken, retryDocument } from './lib/api';
 import type { DocumentItem } from './types/document';
 
 const MASONRY_GAP = 3;
@@ -20,6 +20,10 @@ export function App() {
   const [brandReady, setBrandReady] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deletePin, setDeletePin] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [columnCount, setColumnCount] = useState(() => getColumnCount());
   const [lightbox, dispatchLightbox] = useLightboxMachine();
 
@@ -101,8 +105,8 @@ export function App() {
 
   const columns = useMemo(() => layoutDocuments(items, columnCount), [items, columnCount]);
 
-  const patchItem = (patched: DocumentItem) => {
-    setItems((current) => current.map((item) => item.id === patched.id ? patched : item));
+  const upsertItem = (patched: DocumentItem) => {
+    setItems((current) => upsertDocument(current, patched));
     if (lightbox.item?.id === patched.id) dispatchLightbox({ type: 'SWITCH', item: patched });
   };
 
@@ -141,6 +145,68 @@ export function App() {
     });
   };
 
+  const runDeleteSelected = async () => {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const results = await Promise.allSettled(ids.map((id) => deleteDocument(id)));
+      const deleted = ids.filter((_, index) => results[index].status === 'fulfilled');
+      const unauthorized = results.some((result) => result.status === 'rejected' && /unauthorized|delete_token_required/.test(String(result.reason)));
+      const notConfigured = results.some((result) => result.status === 'rejected' && /delete_auth_not_configured/.test(String(result.reason)));
+      if (notConfigured) throw new Error('delete_auth_not_configured');
+      if (unauthorized) {
+        clearDeleteToken();
+        setDeleteDialogOpen(true);
+        throw new Error('unauthorized');
+      }
+      if (deleted.length > 0) {
+        setItems((current) => current.filter((item) => !deleted.includes(item.id)));
+        setSelected((current) => {
+          const next = new Set(current);
+          for (const id of deleted) next.delete(id);
+          return next;
+        });
+      }
+      if (deleted.length === ids.length) {
+        setDeleteDialogOpen(false);
+        setDeletePin('');
+        clearSelection();
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'delete_failed';
+      setDeleteError(deleteErrorText(message));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const requestDelete = () => {
+    if (selected.size === 0) return;
+    if (getDeleteToken()) void runDeleteSelected();
+    else {
+      setDeleteError(null);
+      setDeleteDialogOpen(true);
+    }
+  };
+
+  const submitDeletePin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!deletePin.trim()) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await requestDeleteToken(deletePin.trim());
+      await runDeleteSelected();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'delete_failed';
+      setDeleteError(deleteErrorText(message));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <main id="app-shell">
       <header id="toolbar" aria-label="NormalDocs toolbar">
@@ -176,7 +242,7 @@ export function App() {
           >
             <SlidersHorizontal size={18} strokeWidth={1.9} />
           </button>
-          <UploadButton onUploaded={(item) => setItems((current) => [item, ...current])} />
+          <UploadButton onUploaded={upsertItem} />
         </div>
       </header>
 
@@ -223,8 +289,25 @@ export function App() {
         onClear={clearSelection}
         onSelectAll={selectAll}
         onDownload={downloadSelected}
-        deleteDisabled
+        onDelete={requestDelete}
       />
+
+      {deleteDialogOpen && (
+        <DeletePinDialog
+          pin={deletePin}
+          error={deleteError}
+          busy={deleting}
+          selectedCount={selectedCount}
+          onPinChange={setDeletePin}
+          onCancel={() => {
+            if (deleting) return;
+            setDeleteDialogOpen(false);
+            setDeleteError(null);
+            setDeletePin('');
+          }}
+          onSubmit={submitDeletePin}
+        />
+      )}
 
       {lightbox.item && lightbox.sourceRect && lightbox.phase !== 'closed' && (
         <Lightbox
@@ -235,7 +318,7 @@ export function App() {
           onOpened={() => dispatchLightbox({ type: 'OPENED' })}
           onClose={() => dispatchLightbox({ type: 'CLOSE' })}
           onClosed={() => dispatchLightbox({ type: 'CLOSED' })}
-          onPatched={patchItem}
+          onPatched={upsertItem}
           onSwitch={(direction) => {
             const next = items[activeIndex + direction];
             if (next) dispatchLightbox({ type: 'SWITCH', item: next });
@@ -243,6 +326,46 @@ export function App() {
         />
       )}
     </main>
+  );
+}
+
+function DeletePinDialog({
+  pin,
+  error,
+  busy,
+  selectedCount,
+  onPinChange,
+  onCancel,
+  onSubmit
+}: {
+  pin: string;
+  error: string | null;
+  busy: boolean;
+  selectedCount: number;
+  onPinChange: (value: string) => void;
+  onCancel: () => void;
+  onSubmit: (event: React.FormEvent) => void;
+}) {
+  return (
+    <div className="pin-overlay" role="dialog" aria-modal="true" aria-label="Delete documents">
+      <form className="pin-panel" onSubmit={onSubmit}>
+        <h2>删除 {selectedCount} 份文档</h2>
+        <p>请输入删除密钥。此操作会清理文档、预览、评论与统计数据。</p>
+        <input
+          autoFocus
+          type="password"
+          value={pin}
+          onChange={(event) => onPinChange(event.target.value)}
+          placeholder="Delete key"
+          disabled={busy}
+        />
+        {error && <span className="pin-error">{error}</span>}
+        <div className="pin-actions">
+          <button type="button" onClick={onCancel} disabled={busy}>取消</button>
+          <button type="submit" disabled={busy || !pin.trim()}>{busy ? '删除中' : '确认删除'}</button>
+        </div>
+      </form>
+    </div>
   );
 }
 
@@ -272,4 +395,18 @@ function mergeDocuments(current: DocumentItem[], incoming: DocumentItem[]): Docu
   const map = new Map(current.map((item) => [item.id, item]));
   for (const item of incoming) map.set(item.id, item);
   return Array.from(map.values()).sort((a, b) => b.uploadedAt - a.uploadedAt || b.id.localeCompare(a.id));
+}
+
+function upsertDocument(current: DocumentItem[], incoming: DocumentItem): DocumentItem[] {
+  const index = current.findIndex((item) => item.id === incoming.id);
+  if (index === -1) return mergeDocuments([incoming, ...current], []);
+  const next = current.slice();
+  next[index] = { ...current[index], ...incoming };
+  return next;
+}
+
+function deleteErrorText(message: string): string {
+  if (message.includes('delete_auth_not_configured')) return '删除密钥尚未配置。';
+  if (message.includes('unauthorized')) return '删除密钥不正确或已过期。';
+  return '删除失败，请稍后重试。';
 }

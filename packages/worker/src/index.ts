@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { Env, Variables } from './types';
 import { corsHeaders } from './lib/cors';
+import { authRoute } from './routes/auth';
 import { commentsRoute } from './routes/comments';
 import { commentsCallbackRoute } from './routes/comments-callback';
 import { documentsRoute } from './routes/documents';
@@ -27,6 +28,7 @@ app.use('*', async (c, next) => {
 });
 
 app.get('/api/health', (c) => c.json({ ok: true, service: 'normaldocs-worker', now: Date.now() }));
+app.route('/api/auth', authRoute);
 app.route('/api/upload', uploadRoute);
 app.route('/api/documents', documentsRoute);
 app.route('/api/download', downloadRoute);

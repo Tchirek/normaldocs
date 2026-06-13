@@ -8,9 +8,10 @@ interface Props {
   onClear: () => void;
   onSelectAll: () => void;
   onDownload: () => void;
+  onDelete: () => void;
 }
 
-export function SelectionBar({ visible, count, total, deleteDisabled = false, onClear, onSelectAll, onDownload }: Props) {
+export function SelectionBar({ visible, count, total, deleteDisabled = false, onClear, onSelectAll, onDownload, onDelete }: Props) {
   return (
     <div id="selection-dock" className={visible ? 'visible' : ''}>
       <div id="selection-bar" aria-label="Selection toolbar">
@@ -27,7 +28,7 @@ export function SelectionBar({ visible, count, total, deleteDisabled = false, on
         <button className="selection-action" type="button" onClick={onDownload} disabled={count === 0} aria-label="Download selected">
           <Download size={17} strokeWidth={2.1} />
         </button>
-        <button className="selection-action" type="button" disabled={deleteDisabled || count === 0} aria-label="Delete selected">
+        <button className="selection-action" type="button" onClick={onDelete} disabled={deleteDisabled || count === 0} aria-label="Delete selected">
           <Trash2 size={17} strokeWidth={2.1} />
         </button>
         <button className="selection-action" type="button" onClick={onClear} aria-label="Exit selection">

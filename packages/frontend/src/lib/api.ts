@@ -2,6 +2,7 @@ import type { DocumentItem, DocumentListResponse } from '../types/document';
 import { getViewerId } from './viewer';
 
 const API_ORIGIN = import.meta.env.VITE_NORMALDOCS_API_ORIGIN || '';
+const DELETE_TOKEN_KEY = 'normaldocs_delete_token';
 
 function apiUrl(path: string): string {
   return `${API_ORIGIN}${path}`;
@@ -41,25 +42,76 @@ export async function setLike(id: string, liked: boolean): Promise<{ likedByMe: 
   });
 }
 
-export async function uploadDocument(file: File): Promise<DocumentItem> {
-  const signed = await request<{ documentId: string; uploadUrl: string; expiresIn: number }>('/api/upload/sign', {
+export interface UploadHooks {
+  onOptimistic?: (item: DocumentItem) => void;
+  onFailed?: (item: DocumentItem) => void;
+}
+
+export async function uploadDocument(file: File, hooks: UploadHooks = {}): Promise<DocumentItem> {
+  let optimistic: DocumentItem | null = null;
+  const signed = await request<{ documentId: string; uploadUrl: string; mimeType: string; expiresIn: number }>('/api/upload/sign', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ filename: file.name, mimeType: file.type || 'application/octet-stream', sizeBytes: file.size })
   });
-  const put = await fetch(signed.uploadUrl, {
-    method: 'PUT',
-    headers: { 'Content-Type': file.type || 'application/octet-stream' },
-    body: file
-  });
-  if (!put.ok) throw new Error(`r2_upload_failed_${put.status}`);
-  await request('/api/upload/notify', {
+  optimistic = optimisticDocument(file, signed.documentId, signed.mimeType);
+  hooks.onOptimistic?.(optimistic);
+  try {
+    const put = await fetch(signed.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': signed.mimeType },
+      body: file
+    });
+    if (!put.ok) {
+      const fallback = await fetch(apiUrl(`/api/upload/direct/${encodeURIComponent(signed.documentId)}`), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': signed.mimeType,
+          'X-Viewer-Id': getViewerId()
+        },
+        body: file
+      });
+      if (!fallback.ok) throw new Error(`r2_upload_failed_${put.status}_fallback_${fallback.status}`);
+    }
+    await request('/api/upload/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ documentId: signed.documentId })
+    });
+    const detail = await request<{ item: DocumentItem }>(`/api/documents/${encodeURIComponent(signed.documentId)}`);
+    return detail.item;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'upload_failed';
+    hooks.onFailed?.({ ...optimistic, status: 'failed', errorMessage: message });
+    throw error;
+  }
+}
+
+export async function requestDeleteToken(pin: string): Promise<string> {
+  const response = await request<{ token: string }>('/api/auth/delete', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ documentId: signed.documentId })
+    body: JSON.stringify({ pin })
   });
-  const detail = await request<{ item: DocumentItem }>(`/api/documents/${encodeURIComponent(signed.documentId)}`);
-  return detail.item;
+  localStorage.setItem(DELETE_TOKEN_KEY, response.token);
+  return response.token;
+}
+
+export function getDeleteToken(): string | null {
+  return localStorage.getItem(DELETE_TOKEN_KEY);
+}
+
+export function clearDeleteToken(): void {
+  localStorage.removeItem(DELETE_TOKEN_KEY);
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  const token = getDeleteToken();
+  if (!token) throw new Error('delete_token_required');
+  await request(`/api/documents/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` }
+  });
 }
 
 export async function createPrintHandoff(documentId: string) {
@@ -73,4 +125,28 @@ export async function createPrintHandoff(documentId: string) {
 
 export function absoluteApiUrl(path: string): string {
   return apiUrl(path);
+}
+
+function optimisticDocument(file: File, id: string, mimeType: string): DocumentItem {
+  return {
+    id,
+    filename: file.name,
+    mimeType,
+    sizeBytes: file.size,
+    status: 'uploading',
+    aspectRatio: null,
+    pageCount: null,
+    blurUpBase64: null,
+    thumbUrl: null,
+    webPages: [],
+    downloadUrl: `/api/download/${id}`,
+    tags: [],
+    folderId: null,
+    commentCount: 0,
+    likeCount: 0,
+    likedByMe: false,
+    uploadedAt: Date.now(),
+    processedAt: null,
+    errorMessage: null
+  };
 }
