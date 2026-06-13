@@ -1,19 +1,39 @@
 import { Download, Trash2, X } from 'lucide-react';
 
 interface Props {
+  visible: boolean;
   count: number;
   total: number;
+  deleteDisabled?: boolean;
   onClear: () => void;
+  onSelectAll: () => void;
+  onDownload: () => void;
 }
 
-export function SelectionBar({ count, total, onClear }: Props) {
-  if (count === 0) return null;
+export function SelectionBar({ visible, count, total, deleteDisabled = false, onClear, onSelectAll, onDownload }: Props) {
   return (
-    <div className="fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black px-3 py-2 text-sm font-semibold text-white shadow-2xl">
-      <span className="min-w-10 rounded-full px-3 py-1 text-center">{count} / {total}</span>
-      <button className="rounded-full p-2 hover:bg-white/15" aria-label="下载所选"><Download size={18} /></button>
-      <button className="rounded-full p-2 hover:bg-white/15" aria-label="删除所选"><Trash2 size={18} /></button>
-      <button className="rounded-full p-2 hover:bg-white/15" onClick={onClear} aria-label="退出选择"><X size={18} /></button>
+    <div id="selection-dock" className={visible ? 'visible' : ''}>
+      <div id="selection-bar" aria-label="Selection toolbar">
+        <button
+          className="selection-count"
+          type="button"
+          onClick={onSelectAll}
+          title={count === total && total > 0 ? 'Restore previous selection' : 'Select all'}
+          aria-label={count === total && total > 0 ? 'Clear selected all state' : 'Select all documents'}
+        >
+          <span className="selection-count-current">{count}</span>
+          <span className="selection-count-total">{total}</span>
+        </button>
+        <button className="selection-action" type="button" onClick={onDownload} disabled={count === 0} aria-label="Download selected">
+          <Download size={17} strokeWidth={2.1} />
+        </button>
+        <button className="selection-action" type="button" disabled={deleteDisabled || count === 0} aria-label="Delete selected">
+          <Trash2 size={17} strokeWidth={2.1} />
+        </button>
+        <button className="selection-action" type="button" onClick={onClear} aria-label="Exit selection">
+          <X size={18} strokeWidth={2.2} />
+        </button>
+      </div>
     </div>
   );
 }

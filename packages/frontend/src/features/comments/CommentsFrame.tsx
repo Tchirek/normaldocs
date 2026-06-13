@@ -16,11 +16,11 @@ export function CommentsFrame({ documentId, visible }: { documentId: string; vis
   url.searchParams.set('preset', 'normaldocs');
   url.searchParams.set('documentId', documentId);
   return (
-    <aside className="absolute bottom-0 right-0 top-0 z-30 w-full max-w-md border-l border-white/10 bg-[#111]/95 shadow-2xl backdrop-blur-xl max-md:top-auto max-md:h-[68dvh] max-md:max-w-none max-md:rounded-t-[1.7rem]">
+    <aside className="lightbox-comments is-open">
       <iframe
         ref={frameRef}
         title="NormalDocs comments"
-        className="h-full w-full"
+        className="comments-frame"
         src={url.toString()}
         allow="clipboard-write"
         loading="eager"

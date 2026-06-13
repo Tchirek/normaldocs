@@ -6,9 +6,8 @@ const ACCEPT = '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx';
 
 export function UploadButton({ onUploaded }: { onUploaded: (item: DocumentItem) => void }) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-white shadow-card transition hover:-translate-y-0.5">
-      <Upload size={18} />
-      上传文档
+    <label className="icon-btn upload-button" title="Upload documents" aria-label="Upload documents">
+      <Upload size={18} strokeWidth={1.9} />
       <input
         className="sr-only"
         type="file"
