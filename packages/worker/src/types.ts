@@ -19,8 +19,6 @@ export interface Env {
   PRINT_609_BASE_URL?: string;
   PRINT_609_HANDOFF_SECRET?: string;
   COMMENTS_CALLBACK_SECRET?: string;
-  ONLYOFFICE_ORIGIN?: string;
-  ONLYOFFICE_JWT_SECRET?: string;
 }
 
 export interface Variables {

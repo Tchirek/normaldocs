@@ -35,7 +35,6 @@ COMMENTS_ORIGIN = "https://comments.sicnu.pics.tchirek.top"
 R2_ACCOUNT_ID = "dfe7d7881a488204ed4d4cbb41fce626"
 R2_BUCKET_NAME = "normaldocs"
 PRINT_609_BASE_URL = "https://pr1nt.tchirek.top"
-ONLYOFFICE_ORIGIN = "https://office.docs.tchirek.top"
 
 # Secrets:
 # JWT_SECRET
@@ -44,4 +43,3 @@ ONLYOFFICE_ORIGIN = "https://office.docs.tchirek.top"
 # R2_ACCESS_KEY_ID
 # R2_SECRET_ACCESS_KEY
 # PRINT_609_HANDOFF_SECRET
-# ONLYOFFICE_JWT_SECRET

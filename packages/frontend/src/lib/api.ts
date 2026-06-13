@@ -149,35 +149,6 @@ export async function createPrintHandoff(documentId: string) {
   }>(`/api/print/handoff?documentId=${encodeURIComponent(documentId)}`, { method: 'POST' });
 }
 
-export async function createEditorSession(documentId: string) {
-  return request<{
-    sessionId: string;
-    token: string;
-    onlyOfficeOrigin: string;
-    config: Record<string, unknown>;
-  }>(`/api/editor/session/${encodeURIComponent(documentId)}`, { method: 'POST' });
-}
-
-export async function exportEditorSession(sessionId: string, token: string, format: 'pdf' | 'original') {
-  return request<{ downloadUrl: string; filename: string }>(`/api/editor/export/${encodeURIComponent(sessionId)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token, format })
-  });
-}
-
-export async function printEditorSession(sessionId: string, token: string) {
-  return request<{ handoffToken: string; printOrigin: string; defaultMode: 'color' }>(`/api/editor/print/${encodeURIComponent(sessionId)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token })
-  });
-}
-
-export async function getEditorHealth() {
-  return request<{ ok: boolean; configured: boolean; origin: string | null; status?: number; error?: string }>('/api/editor/health');
-}
-
 export function absoluteApiUrl(path: string): string {
   return apiUrl(path);
 }

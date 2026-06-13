@@ -1,26 +1,11 @@
-import { ChevronLeft, ChevronRight, Download, Edit3, Heart, MessageCircle, Printer, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Heart, MessageCircle, Printer, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  absoluteApiUrl,
-  createEditorSession,
-  exportEditorSession,
-  getEditorHealth,
-  printEditorSession,
-  setLike
-} from '../../lib/api';
+import { absoluteApiUrl, setLike } from '../../lib/api';
 import { displayFilename, prettyBytes } from '../../lib/filename';
 import type { DocumentItem, LightboxPhase } from '../../types/document';
 import { CommentsFrame } from '../comments/CommentsFrame';
 import { openPrintHandoff } from '../print/printHandoff';
 import { DocumentPreview } from './DocumentPreview';
-
-declare global {
-  interface Window {
-    DocsAPI?: {
-      DocEditor: new (id: string, config: Record<string, unknown>) => { destroyEditor?: () => void };
-    };
-  }
-}
 
 interface Props {
   item: DocumentItem;
@@ -54,8 +39,6 @@ export function Lightbox({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const readerRef = useRef<HTMLDivElement | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editorHealthy, setEditorHealthy] = useState(false);
   const [drag, setDrag] = useState<{ id: number; x: number; y: number; mode: DragMode } | null>(null);
   const target = useMemo(() => ({
     left: 0,
@@ -68,20 +51,6 @@ export function Lightbox({
     const sy = sourceRect.height / Math.max(1, target.height);
     return `translate3d(${sourceRect.left}px, ${sourceRect.top}px, 0) scale(${sx}, ${sy})`;
   }, [sourceRect, target.height, target.width]);
-
-  useEffect(() => {
-    let disposed = false;
-    getEditorHealth()
-      .then((health) => {
-        if (!disposed) setEditorHealthy(Boolean(health.ok));
-      })
-      .catch(() => {
-        if (!disposed) setEditorHealthy(false);
-      });
-    return () => {
-      disposed = true;
-    };
-  }, []);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -139,8 +108,6 @@ export function Lightbox({
     };
   }, [onClosed, phase, sourceRadius, sourceTransform]);
 
-  const editable = /\.(docx|xlsx|pptx)$/i.test(item.filename);
-
   const closeByGesture = (dy: number) => {
     const stage = stageRef.current;
     const scrim = scrimRef.current;
@@ -185,12 +152,12 @@ export function Lightbox({
       onPointerDown={(event) => {
         if (event.pointerType === 'mouse' && event.button !== 0) return;
         const targetElement = event.target as Element;
-        if (targetElement.closest('.lightbox-control, .lightbox-comments, .editor-panel')) return;
+        if (targetElement.closest('.lightbox-control, .lightbox-comments')) return;
         if (!targetElement.closest('[data-gesture-stage]')) return;
         setDrag({ id: event.pointerId, x: event.clientX, y: event.clientY, mode: 'pending' });
       }}
       onPointerMove={(event) => {
-        if (!drag || event.pointerId !== drag.id || phase !== 'open' || commentsOpen || editorOpen) return;
+        if (!drag || event.pointerId !== drag.id || phase !== 'open' || commentsOpen) return;
         const dx = event.clientX - drag.x;
         const dy = event.clientY - drag.y;
         if (drag.mode === 'pending') {
@@ -252,11 +219,6 @@ export function Lightbox({
         <button className="icon-btn lightbox-control" type="button" onClick={() => void printDocument()} aria-label="Print">
           <Printer size={18} strokeWidth={2} />
         </button>
-        {editable && editorHealthy && (
-          <button className="icon-btn lightbox-control" type="button" onClick={() => setEditorOpen(true)} aria-label="Edit online">
-            <Edit3 size={17} strokeWidth={2} />
-          </button>
-        )}
         <button className="icon-btn lightbox-control" type="button" onClick={onClose} aria-label="Close">
           <X size={20} strokeWidth={2.1} />
         </button>
@@ -283,7 +245,6 @@ export function Lightbox({
       </div>
 
       <CommentsFrame documentId={item.id} visible={commentsOpen} />
-      {editorOpen && <EditorPanel item={item} onClose={() => setEditorOpen(false)} onNotice={onNotice} />}
     </div>
   );
 }
@@ -300,106 +261,9 @@ function previewCountLabel(item: DocumentItem): string {
 function printErrorText(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes('print_handoff_not_configured')) return '打印服务还没有配置 609 handoff secret。';
-  if (message.includes('document_not_ready')) return '文档预览还没准备好，稍后再试。';
+  if (message.includes('document_not_ready')) return '文档预览还没有准备好，稍后再试。';
   if (message.includes('print_session_failed')) return '609 打印会话创建失败。';
   if (message.includes('print_upload_failed')) return '发送到 609 的文件上传失败。';
   if (message.includes('print_notify_failed')) return '609 打印通知失败。';
   return '发送到 609 失败，请稍后重试。';
-}
-
-function EditorPanel({ item, onClose, onNotice }: { item: DocumentItem; onClose: () => void; onNotice?: (message: string) => void }) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const [session, setSession] = useState<{ sessionId: string; token: string; onlyOfficeOrigin: string; config: Record<string, unknown> } | null>(null);
-  const [message, setMessage] = useState('正在创建在线编辑会话...');
-
-  useEffect(() => {
-    let disposed = false;
-    let editor: { destroyEditor?: () => void } | null = null;
-    createEditorSession(item.id).then(async (created) => {
-      if (disposed) return;
-      setSession(created);
-      setMessage('');
-      await loadOnlyOfficeApi(created.onlyOfficeOrigin);
-      if (disposed || !hostRef.current) return;
-      const docsApi = window.DocsAPI;
-      if (!docsApi) throw new Error('onlyoffice_api_missing');
-      editor = new docsApi.DocEditor('onlyoffice-editor-host', created.config);
-    }).catch((error) => {
-      if (!disposed) setMessage(error instanceof Error ? error.message : 'onlyoffice_session_failed');
-    });
-    return () => {
-      disposed = true;
-      editor?.destroyEditor?.();
-    };
-  }, [item.id]);
-
-  const exportFile = async (format: 'pdf' | 'original') => {
-    if (!session) return;
-    setMessage(format === 'pdf' ? '正在导出 PDF...' : '正在准备下载...');
-    try {
-      const result = await exportEditorSession(session.sessionId, session.token, format);
-      const link = document.createElement('a');
-      link.href = absoluteApiUrl(result.downloadUrl);
-      link.download = result.filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setMessage('');
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'export_failed');
-    }
-  };
-
-  const printEdited = async () => {
-    if (!session) return;
-    setMessage('正在导出 PDF 并发送到 609...');
-    try {
-      const handoff = await printEditorSession(session.sessionId, session.token);
-      const url = new URL(handoff.printOrigin);
-      url.searchParams.set('handoff', handoff.handoffToken);
-      url.searchParams.set('mode', handoff.defaultMode);
-      window.location.href = url.toString();
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'print_failed');
-      onNotice?.(printErrorText(error));
-    }
-  };
-
-  return (
-    <aside className="editor-panel">
-      <div className="editor-toolbar">
-        <strong>在线编辑</strong>
-        <span>{message}</span>
-        <button type="button" onClick={() => void exportFile('original')} disabled={!session}>下载</button>
-        <button type="button" onClick={() => void exportFile('pdf')} disabled={!session}>导出 PDF</button>
-        <button type="button" onClick={() => void printEdited()} disabled={!session}>传 609</button>
-        <button className="icon-btn editor-close" type="button" onClick={onClose} aria-label="Close editor"><X size={18} strokeWidth={2} /></button>
-      </div>
-      <div id="onlyoffice-editor-host" ref={hostRef} className="editor-host" />
-    </aside>
-  );
-}
-
-function loadOnlyOfficeApi(origin: string): Promise<void> {
-  const src = `${origin.replace(/\/$/, '')}/web-apps/apps/api/documents/api.js`;
-  const existing = document.querySelector<HTMLScriptElement>(`script[src="${src}"]`);
-  if (existing) {
-    return existing.dataset.loaded === 'true'
-      ? Promise.resolve()
-      : new Promise((resolve, reject) => {
-          existing.addEventListener('load', () => resolve(), { once: true });
-          existing.addEventListener('error', () => reject(new Error('onlyoffice_api_load_failed')), { once: true });
-        });
-  }
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = src;
-    script.async = true;
-    script.onload = () => {
-      script.dataset.loaded = 'true';
-      resolve();
-    };
-    script.onerror = () => reject(new Error('onlyoffice_api_load_failed'));
-    document.head.appendChild(script);
-  });
 }

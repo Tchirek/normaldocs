@@ -1052,58 +1052,6 @@ img {
   border: 0;
 }
 
-.editor-panel {
-  position: fixed;
-  inset: 0;
-  z-index: 42;
-  display: grid;
-  grid-template-rows: 48px 1fr;
-  background: #111;
-}
-
-.editor-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 6px 10px 6px 16px;
-  background: rgba(18, 18, 18, 0.96);
-  color: rgba(255, 255, 255, 0.88);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.editor-toolbar strong {
-  font-size: 13px;
-}
-
-.editor-toolbar span {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  color: rgba(255, 255, 255, 0.58);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.editor-toolbar button:not(.icon-btn) {
-  height: 32px;
-  border-radius: 999px;
-  padding: 0 12px;
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.84);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.editor-toolbar button:disabled {
-  opacity: 0.42;
-}
-
-.editor-host {
-  min-height: 0;
-  background: #f4f4f4;
-}
-
 .empty-state {
   display: grid;
   min-height: calc(100vh - var(--toolbar-h) - 80px);
