@@ -88,15 +88,16 @@ export function Lightbox({
     document.body.classList.add('viewer-lock');
     const fromTransform = stage.style.transform || 'translate3d(0, 0, 0) scale(1, 1)';
     const stageAnimation = stage.animate([
-      { transform: fromTransform, borderRadius: getComputedStyle(stage).borderRadius },
-      { transform: sourceTransform, borderRadius: `${sourceRadius}px` }
-    ], { duration: 240, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' });
+      { transform: fromTransform, opacity: 1 },
+      { transform: fromTransform, opacity: 0 }
+    ], { duration: 150, easing: 'ease-out', fill: 'forwards' });
     const scrimAnimation = scrim.animate([{ opacity: Number(getComputedStyle(scrim).opacity) }, { opacity: 0 }], { duration: 175, fill: 'forwards' });
 
     stageAnimation.onfinish = () => {
       stageAnimation.commitStyles();
       scrimAnimation.commitStyles();
       scrim.style.opacity = '0';
+      stage.style.opacity = '0';
       requestAnimationFrame(() => requestAnimationFrame(() => {
         document.body.classList.remove('viewer-lock');
         onClosed();
@@ -106,7 +107,7 @@ export function Lightbox({
       document.body.classList.remove('viewer-lock');
       onClosed();
     };
-  }, [onClosed, phase, sourceRadius, sourceTransform]);
+  }, [onClosed, phase]);
 
   const closeByGesture = (dy: number) => {
     const stage = stageRef.current;

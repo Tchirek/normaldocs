@@ -77,7 +77,7 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
         )}
 
         <div className="photo-caption">
-          <span className="document-ext">{extensionLabel(item.filename)}</span>
+          <span className="document-ext" data-ext-kind={extensionKind(item.filename)}>{extensionLabel(item.filename)}</span>
           <strong>{displayFilename(item.filename)}</strong>
           <small>{captionMeta(item)}</small>
         </div>
@@ -131,15 +131,24 @@ function Badge({ icon, value, own = false }: { icon: React.ReactNode; value: num
 }
 
 function captionMeta(item: DocumentItem): string {
-  const parts = [];
-  const count = item.previewCount ?? item.pageCount;
-  if (count) {
-    if (item.previewKind === 'xlsx-table') parts.push(`${count} sheets`);
-    else if (item.previewKind === 'docx-html') parts.push('HTML preview');
-    else parts.push(`${count} previews`);
-  }
-  parts.push(prettyBytes(item.sizeBytes));
-  return parts.join(' / ');
+  return `${formatViews(item.viewCount)} / ${prettyBytes(item.sizeBytes)}`;
+}
+
+function formatViews(value: number): string {
+  const count = Math.max(0, Math.trunc(value || 0));
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(count >= 10_000_000 ? 0 : 1)}M views`;
+  if (count >= 10_000) return `${Math.round(count / 1000)}K views`;
+  if (count >= 1000) return `${(count / 1000).toFixed(1)}K views`;
+  return `${count} ${count === 1 ? 'view' : 'views'}`;
+}
+
+function extensionKind(filename: string): 'pdf' | 'doc' | 'xlsx' | 'ppt' | 'other' {
+  const ext = extensionLabel(filename).toLowerCase();
+  if (ext === 'pdf') return 'pdf';
+  if (ext === 'doc' || ext === 'docx') return 'doc';
+  if (ext === 'xls' || ext === 'xlsx') return 'xlsx';
+  if (ext === 'ppt' || ext === 'pptx') return 'ppt';
+  return 'other';
 }
 
 function statusText(status: DocumentItem['status']): string {

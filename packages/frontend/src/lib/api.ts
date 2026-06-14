@@ -42,6 +42,10 @@ export async function setLike(id: string, liked: boolean): Promise<{ likedByMe: 
   });
 }
 
+export async function recordDocumentView(id: string): Promise<{ counted: boolean; viewCount: number }> {
+  return request(`/api/documents/${encodeURIComponent(id)}/view`, { method: 'POST' });
+}
+
 export interface UploadHooks {
   onOptimistic?: (item: DocumentItem) => void;
   onFailed?: (item: DocumentItem) => void;
@@ -176,6 +180,7 @@ function optimisticDocument(file: File, id: string, mimeType: string): DocumentI
     commentCount: 0,
     likeCount: 0,
     likedByMe: false,
+    viewCount: 0,
     uploadedAt: Date.now(),
     processedAt: null,
     errorMessage: null

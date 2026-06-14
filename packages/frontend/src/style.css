@@ -324,6 +324,8 @@ img {
   opacity: 0;
   background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.52));
   transform: translateY(4px);
+  backface-visibility: hidden;
+  will-change: opacity, transform;
   transition: opacity 180ms ease, transform 180ms ease;
 }
 
@@ -355,13 +357,32 @@ img {
   align-self: flex-start;
   padding: 2px 5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
-  color: rgba(255, 255, 255, 0.82);
+  background: rgba(74, 74, 74, 0.62);
+  color: rgba(255, 255, 255, 0.9);
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.04em;
+  transform: translateZ(0);
+  backface-visibility: hidden;
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.document-ext[data-ext-kind="pdf"] {
+  background: rgba(198, 47, 47, 0.78);
+}
+
+.document-ext[data-ext-kind="doc"] {
+  background: rgba(43, 101, 210, 0.78);
+}
+
+.document-ext[data-ext-kind="xlsx"] {
+  background: rgba(38, 139, 81, 0.78);
+}
+
+.document-ext[data-ext-kind="ppt"] {
+  background: rgba(219, 117, 34, 0.82);
 }
 
 .photo-check {
@@ -423,12 +444,16 @@ img {
   align-items: center;
   gap: 5px;
   pointer-events: none;
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 140ms ease, transform 160ms ease;
 }
 
-.photo-caption + .photo-engagement-counts,
 .photo-item:hover .photo-engagement-counts,
-.photo-item.is-selected .photo-engagement-counts {
-  opacity: 1;
+.photo-item.is-selected .photo-engagement-counts,
+.select-mode .photo-engagement-counts {
+  opacity: 0;
+  transform: translateY(3px);
 }
 
 .photo-count-badge {

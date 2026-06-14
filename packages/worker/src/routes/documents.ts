@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import type { DocumentRow, Env, Variables } from '../types';
-import { documentLikeInfo, getDocument, parseTags, serializeDocument } from '../lib/documents';
+import { documentLikeInfo, documentViewInfo, getDocument, parseTags, serializeDocument } from '../lib/documents';
 import { emitRuntimeEvent } from '../lib/runtime';
-import { viewerIdFromHeader } from '../lib/security';
+import { documentViewViewerKey, viewerIdFromHeader } from '../lib/security';
 import { requireDeleteToken } from './auth';
 
 export const documentsRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -17,6 +17,7 @@ function clampLimit(value: string | null): number {
 
 async function serializeRows(env: Env, rows: DocumentRow[], viewerId: string | null) {
   const likeMap = await documentLikeInfo(env, rows.map((row) => row.id), viewerId);
+  const viewMap = await documentViewInfo(env, rows.map((row) => row.id));
   return rows.map((row) => {
     const like = likeMap.get(row.id) || { count: 0, likedByMe: false };
     return {
@@ -47,6 +48,7 @@ async function serializeRows(env: Env, rows: DocumentRow[], viewerId: string | n
       commentCount: row.comment_count || 0,
       likeCount: like.count,
       likedByMe: like.likedByMe,
+      viewCount: viewMap.get(row.id) || 0,
       uploadedAt: row.uploaded_at,
       processedAt: row.processed_at,
       errorMessage: row.error_message
@@ -152,6 +154,35 @@ documentsRoute.get('/', async (c) => {
   });
 });
 
+documentsRoute.post('/:id/view', async (c) => {
+  const documentId = c.req.param('id');
+  const viewerId = viewerIdFromHeader(c.req.raw);
+  if (!viewerId) return c.json({ error: 'viewer_required' }, 401);
+  const row = await getDocument(c.env, documentId);
+  if (!row) return c.json({ error: 'document_not_found' }, 404);
+  if (row.status !== 'ready') {
+    const current = await documentViewInfo(c.env, [documentId]);
+    return c.json({ ok: true, counted: false, viewCount: current.get(documentId) || 0 });
+  }
+
+  const viewerKey = await documentViewViewerKey(c.env.JWT_SECRET, documentId, viewerId);
+  const insert = await c.env.DB.prepare(
+    `INSERT OR IGNORE INTO document_views(document_id, viewer_key, created_at) VALUES (?, ?, ?)`
+  ).bind(documentId, viewerKey, Date.now()).run();
+  const counted = (insert.meta.changes || 0) > 0;
+  if (counted) {
+    await c.env.DB.prepare(
+      `INSERT INTO document_view_counts(document_id, count)
+       VALUES (?, 1)
+       ON CONFLICT(document_id) DO UPDATE SET count = count + 1`
+    ).bind(documentId).run();
+  }
+  const count = await c.env.DB.prepare(
+    `SELECT count FROM document_view_counts WHERE document_id = ?`
+  ).bind(documentId).first<{ count: number }>();
+  return c.json({ ok: true, counted, viewCount: Number(count?.count || 0) });
+});
+
 documentsRoute.get('/:id', async (c) => {
   await markStaleUploads(c.env);
   const viewerId = viewerIdFromHeader(c.req.raw);
@@ -203,6 +234,8 @@ documentsRoute.delete('/:id', async (c) => {
     c.env.DB.prepare('DELETE FROM document_comments WHERE document_id = ?').bind(documentId),
     c.env.DB.prepare('DELETE FROM document_likes WHERE document_id = ?').bind(documentId),
     c.env.DB.prepare('DELETE FROM document_like_counts WHERE document_id = ?').bind(documentId),
+    c.env.DB.prepare('DELETE FROM document_views WHERE document_id = ?').bind(documentId),
+    c.env.DB.prepare('DELETE FROM document_view_counts WHERE document_id = ?').bind(documentId),
     c.env.DB.prepare('DELETE FROM document_fts WHERE document_id = ?').bind(documentId),
     c.env.DB.prepare('DELETE FROM print_handoffs WHERE document_id = ?').bind(documentId),
     c.env.DB.prepare('DELETE FROM documents WHERE id = ?').bind(documentId)

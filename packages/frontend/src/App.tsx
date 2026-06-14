@@ -12,6 +12,7 @@ import {
   deleteDocument,
   getDeleteToken,
   listDocuments,
+  recordDocumentView,
   requestDeleteToken,
   retryDocument
 } from './lib/api';
@@ -45,6 +46,7 @@ export function App() {
   const queryRef = useRef('');
   const selectAllSnapshotRef = useRef<Set<string> | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const lightboxItemIdRef = useRef<string | null>(null);
 
   const selectedCount = allServerSelected ? Math.max(totalCount, selected.size) : selected.size;
   const selectedItems = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected]);
@@ -105,6 +107,10 @@ export function App() {
     return () => document.body.classList.remove('select-mode');
   }, [selectionMode]);
 
+  useEffect(() => {
+    lightboxItemIdRef.current = lightbox.item?.id || null;
+  }, [lightbox.item?.id]);
+
   const loadPage = useCallback(async (reset = false) => {
     if (loadingRef.current) return;
     loadingRef.current = true;
@@ -155,6 +161,18 @@ export function App() {
     setTotalCount((current) => Math.max(current, items.some((item) => item.id === patched.id) ? current : current + 1));
     if (lightbox.item?.id === patched.id) dispatchLightbox({ type: 'SWITCH', item: patched });
   };
+
+  const reportView = useCallback(async (document: DocumentItem) => {
+    if (document.status !== 'ready') return;
+    try {
+      const result = await recordDocumentView(document.id);
+      const patched = { ...document, viewCount: result.viewCount };
+      setItems((current) => upsertDocument(current, patched));
+      if (lightboxItemIdRef.current === document.id) dispatchLightbox({ type: 'SWITCH', item: patched });
+    } catch {
+      // View counts are intentionally best-effort; reading must never be blocked by telemetry.
+    }
+  }, []);
 
   const toggleSelection = (id: string) => {
     const entry = selectionEntry ?? 'checkbox';
@@ -342,6 +360,7 @@ export function App() {
                       const sourceRect = source.getBoundingClientRect();
                       const radius = Number.parseFloat(getComputedStyle(source).borderRadius || '0');
                       dispatchLightbox({ type: 'OPEN', item: document, sourceRect, sourceRadius: radius });
+                      void reportView(document);
                     }}
                     onToggleSelect={toggleSelection}
                     onRetry={(id) => retryDocument(id).then(() => loadPage(true))}
@@ -407,7 +426,10 @@ export function App() {
           onNotice={showToast}
           onSwitch={(direction) => {
             const next = items[activeIndex + direction];
-            if (next) dispatchLightbox({ type: 'SWITCH', item: next });
+            if (next) {
+              dispatchLightbox({ type: 'SWITCH', item: next });
+              void reportView(next);
+            }
           }}
         />
       )}

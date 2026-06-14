@@ -37,6 +37,10 @@ export async function documentLikeViewerKey(secret: string, documentId: string, 
   return hmacHex(secret, `document-like:${documentId}:${viewerId}`);
 }
 
+export async function documentViewViewerKey(secret: string, documentId: string, viewerId: string): Promise<string> {
+  return hmacHex(secret, `document-view:${documentId}:${viewerId}`);
+}
+
 export async function commentLikeViewerKey(secret: string, commentId: string, viewerId: string): Promise<string> {
   return hmacHex(secret, `comment-like:${commentId}:${viewerId}`);
 }

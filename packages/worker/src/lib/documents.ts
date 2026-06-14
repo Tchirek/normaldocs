@@ -83,6 +83,7 @@ export async function getDocument(env: Env, id: string): Promise<DocumentRow | n
 export async function serializeDocument(env: Env, row: DocumentRow, viewerId?: string | null) {
   const likeInfo = await documentLikeInfo(env, [row.id], viewerId);
   const like = likeInfo.get(row.id) || { count: 0, likedByMe: false };
+  const viewInfo = await documentViewInfo(env, [row.id]);
   return {
     id: row.id,
     filename: row.filename,
@@ -111,10 +112,23 @@ export async function serializeDocument(env: Env, row: DocumentRow, viewerId?: s
     commentCount: row.comment_count || 0,
     likeCount: like.count,
     likedByMe: like.likedByMe,
+    viewCount: viewInfo.get(row.id) || 0,
     uploadedAt: row.uploaded_at,
     processedAt: row.processed_at,
     errorMessage: row.error_message
   };
+}
+
+export async function documentViewInfo(env: Env, ids: string[]): Promise<Map<string, number>> {
+  const unique = Array.from(new Set(ids)).filter(Boolean);
+  const map = new Map(unique.map((id) => [id, 0]));
+  if (unique.length === 0) return map;
+  const placeholders = unique.map(() => '?').join(',');
+  const counts = await env.DB.prepare(
+    `SELECT document_id, count FROM document_view_counts WHERE document_id IN (${placeholders})`
+  ).bind(...unique).all<{ document_id: string; count: number }>();
+  for (const row of counts.results || []) map.set(row.document_id, Number(row.count || 0));
+  return map;
 }
 
 export async function documentLikeInfo(env: Env, ids: string[], viewerId?: string | null): Promise<Map<string, { count: number; likedByMe: boolean }>> {

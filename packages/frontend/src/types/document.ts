@@ -44,6 +44,7 @@ export interface DocumentItem {
   commentCount: number;
   likeCount: number;
   likedByMe: boolean;
+  viewCount: number;
   uploadedAt: number;
   processedAt: number | null;
   errorMessage: string | null;
