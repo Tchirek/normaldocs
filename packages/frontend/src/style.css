@@ -1427,6 +1427,13 @@ img {
     left: auto;
   }
 
+  .photo-item:hover .photo-engagement-counts,
+  .photo-item.is-selected .photo-engagement-counts,
+  .select-mode .photo-engagement-counts {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
   .document-card-actions {
     display: none;
   }
