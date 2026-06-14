@@ -184,9 +184,16 @@ img {
   padding: 0;
   border-radius: 8px;
   background: transparent;
+  border: 0;
   color: rgba(24, 24, 24, 0.74);
+  cursor: pointer;
   text-decoration: none;
+  user-select: none;
   transition: background 160ms ease, color 160ms ease, transform 160ms ease;
+}
+
+.upload-button input {
+  cursor: pointer;
 }
 
 .icon-btn:hover,
@@ -499,10 +506,17 @@ img {
   width: 28px;
   height: 28px;
   place-items: center;
+  border: 0;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.76);
   color: rgba(24, 24, 24, 0.74);
+  cursor: pointer;
+  touch-action: manipulation;
   backdrop-filter: blur(10px);
+}
+
+.document-card-action:disabled {
+  cursor: default;
 }
 
 .document-card-action:hover {
@@ -539,6 +553,7 @@ img {
   padding: 0;
   margin-right: 0;
   overflow: hidden;
+  border: 0;
   border-radius: 999px;
   background: var(--selection-bg);
   color: rgba(255, 255, 255, 0.88);
@@ -570,6 +585,10 @@ img {
 .selection-print-button.visible:hover {
   background: rgba(28, 28, 28, 0.96);
   color: white;
+}
+
+.selection-print-button:disabled {
+  cursor: default;
 }
 
 .selection-print-button.visible:active {
@@ -945,9 +964,14 @@ img {
   justify-content: center;
   gap: 5px;
   padding: 0 9px;
+  border: 0;
   border-radius: 999px;
   background: transparent;
   color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: color 160ms ease, background 160ms ease, transform 160ms ease;
 }
 
@@ -973,10 +997,23 @@ img {
   width: 28px;
   height: 28px;
   place-items: center;
+  border: 0;
   border-radius: 999px;
   background: transparent;
   color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: color 160ms ease, background 160ms ease;
+}
+
+.spin-icon {
+  animation: spin 780ms linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 
 .lightbox-comment:hover {

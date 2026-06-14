@@ -1,5 +1,5 @@
-import { Download, Printer, X } from 'lucide-react';
-import { useRef } from 'react';
+import { Download, LoaderCircle, Printer, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
 interface Props {
   visible: boolean;
@@ -11,12 +11,17 @@ interface Props {
   onSelectAll: () => void;
   onDownload: () => void;
   onDelete: () => void;
-  onPrint: () => void;
+  onPrint: () => Promise<void> | void;
 }
 
 export function SelectionBar({ visible, count, total, deleteDisabled = false, printVisible, onClear, onSelectAll, onDownload, onDelete, onPrint }: Props) {
   const timerRef = useRef<number | null>(null);
   const firedRef = useRef(false);
+  const [printing, setPrinting] = useState(false);
+
+  useEffect(() => {
+    if (!printVisible) setPrinting(false);
+  }, [printVisible]);
 
   const clearTimer = () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -38,17 +43,27 @@ export function SelectionBar({ visible, count, total, deleteDisabled = false, pr
     clearTimer();
   };
 
+  const handlePrint = async () => {
+    if (!printVisible || printing) return;
+    setPrinting(true);
+    try {
+      await onPrint();
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   return (
     <div id="selection-dock" className={visible ? 'visible' : ''}>
       <button
-        className={`selection-print-button ${printVisible ? 'visible' : ''}`}
+        className={`selection-print-button ${printVisible ? 'visible' : ''} ${printing ? 'is-loading' : ''}`}
         type="button"
-        onClick={onPrint}
-        disabled={!printVisible}
+        onClick={() => void handlePrint()}
+        disabled={!printVisible || printing}
         aria-label="Print at 609"
         title="Print at 609"
       >
-        <Printer size={20} strokeWidth={2.05} />
+        {printing ? <LoaderCircle className="spin-icon" size={20} strokeWidth={2.05} /> : <Printer size={20} strokeWidth={2.05} />}
       </button>
       <div id="selection-bar" aria-label="Selection toolbar">
         <button

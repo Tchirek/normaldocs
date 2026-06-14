@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Download, Heart, MessageCircle, Printer, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Heart, LoaderCircle, MessageCircle, Printer, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { absoluteApiUrl, setLike } from '../../lib/api';
 import { displayFilename, prettyBytes } from '../../lib/filename';
@@ -39,6 +39,8 @@ export function Lightbox({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const readerRef = useRef<HTMLDivElement | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [likePending, setLikePending] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [drag, setDrag] = useState<{ id: number; x: number; y: number; mode: DragMode } | null>(null);
   const target = useMemo(() => ({
     left: 0,
@@ -51,6 +53,11 @@ export function Lightbox({
     const sy = sourceRect.height / Math.max(1, target.height);
     return `translate3d(${sourceRect.left}px, ${sourceRect.top}px, 0) scale(${sx}, ${sy})`;
   }, [sourceRect, target.height, target.width]);
+
+  useEffect(() => {
+    setLikePending(false);
+    setPrinting(false);
+  }, [item.id]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -137,11 +144,32 @@ export function Lightbox({
 
   const canBeginCloseGesture = () => (readerRef.current?.scrollTop || 0) <= 1;
 
+  const toggleLike = async () => {
+    if (likePending) return;
+    const previous = { likedByMe: item.likedByMe, likeCount: item.likeCount };
+    const nextLiked = !item.likedByMe;
+    const optimisticCount = Math.max(0, item.likeCount + (nextLiked ? 1 : -1));
+    setLikePending(true);
+    onPatched({ ...item, likedByMe: nextLiked, likeCount: optimisticCount });
+    try {
+      const result = await setLike(item.id, nextLiked);
+      onPatched({ ...item, likedByMe: result.likedByMe, likeCount: result.likeCount });
+    } catch {
+      onPatched({ ...item, ...previous });
+      onNotice?.('喜欢状态更新失败，请稍后再试。');
+    } finally {
+      setLikePending(false);
+    }
+  };
+
   const printDocument = async () => {
+    if (printing) return;
+    setPrinting(true);
     try {
       await openPrintHandoff(item.id);
     } catch (error) {
       onNotice?.(printErrorText(error));
+      setPrinting(false);
     }
   };
 
@@ -204,7 +232,13 @@ export function Lightbox({
     >
       <div ref={scrimRef} className="lightbox-scrim" />
 
-      <button className={`lightbox-like lightbox-control ${item.likedByMe ? 'liked' : ''}`} type="button" onClick={async () => onPatched({ ...item, ...(await setLike(item.id, !item.likedByMe)) })} aria-label="Like">
+      <button
+        className={`lightbox-like lightbox-control ${item.likedByMe ? 'liked' : ''} ${likePending ? 'is-pending' : ''}`}
+        type="button"
+        onClick={() => void toggleLike()}
+        aria-label="Like"
+        aria-pressed={item.likedByMe}
+      >
         <Heart size={21} fill="currentColor" strokeWidth={2} />
         <span>{item.likeCount}</span>
       </button>
@@ -217,8 +251,8 @@ export function Lightbox({
         <a className="icon-btn lightbox-control" href={absoluteApiUrl(item.downloadUrl)} download aria-label="Download">
           <Download size={18} strokeWidth={2} />
         </a>
-        <button className="icon-btn lightbox-control" type="button" onClick={() => void printDocument()} aria-label="Print">
-          <Printer size={18} strokeWidth={2} />
+        <button className={`icon-btn lightbox-control ${printing ? 'is-loading' : ''}`} type="button" onClick={() => void printDocument()} disabled={printing} aria-label="Print">
+          {printing ? <LoaderCircle className="spin-icon" size={18} strokeWidth={2} /> : <Printer size={18} strokeWidth={2} />}
         </button>
         <button className="icon-btn lightbox-control" type="button" onClick={onClose} aria-label="Close">
           <X size={20} strokeWidth={2.1} />
@@ -245,7 +279,7 @@ export function Lightbox({
         <span>{previewCountLabel(item)} / {prettyBytes(item.sizeBytes)}</span>
       </div>
 
-      <CommentsFrame documentId={item.id} visible={commentsOpen} />
+      <CommentsFrame documentId={item.id} visible={commentsOpen} onClose={() => setCommentsOpen(false)} />
     </div>
   );
 }

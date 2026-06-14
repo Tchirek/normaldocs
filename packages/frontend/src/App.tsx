@@ -364,7 +364,7 @@ export function App() {
                     }}
                     onToggleSelect={toggleSelection}
                     onRetry={(id) => retryDocument(id).then(() => loadPage(true))}
-                    onPrint={(id) => void printDocument(id)}
+                    onPrint={printDocument}
                   />
                 ))}
               </div>
@@ -390,9 +390,7 @@ export function App() {
         onSelectAll={selectAll}
         onDownload={downloadSelected}
         onDelete={requestDelete}
-        onPrint={() => {
-          if (printCandidate) void printDocument(printCandidate.id);
-        }}
+        onPrint={() => (printCandidate ? printDocument(printCandidate.id) : undefined)}
         printVisible={Boolean(printCandidate)}
       />
 

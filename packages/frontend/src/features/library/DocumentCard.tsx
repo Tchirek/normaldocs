@@ -1,4 +1,4 @@
-import { AlertCircle, Check, FileText, Heart, MessageCircle, Printer, RotateCcw } from 'lucide-react';
+import { AlertCircle, Check, FileText, Heart, LoaderCircle, MessageCircle, Printer, RotateCcw } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { displayFilename, extensionLabel, prettyBytes } from '../../lib/filename';
@@ -11,7 +11,7 @@ interface Props {
   onOpen: (item: DocumentItem, source: HTMLElement) => void;
   onToggleSelect: (id: string) => void;
   onRetry: (id: string) => void;
-  onPrint: (id: string) => void;
+  onPrint: (id: string) => Promise<void> | void;
 }
 
 export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSelect, onRetry, onPrint }: Props) {
@@ -19,10 +19,23 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
   const ratio = item.aspectRatio && item.aspectRatio > 0 ? item.aspectRatio : 210 / 297;
   const checkOnLight = useLightCorner(item.blurUpBase64);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
     setImageLoaded(false);
-  }, [item.thumbUrl]);
+    setPrinting(false);
+  }, [item.id, item.thumbUrl]);
+
+  const handlePrint = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (printing) return;
+    setPrinting(true);
+    try {
+      await onPrint(item.id);
+    } finally {
+      setPrinting(false);
+    }
+  };
 
   return (
     <article
@@ -99,8 +112,8 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
           </button>
         )}
         {ready && (
-          <button className="document-card-action" type="button" onClick={() => onPrint(item.id)} aria-label="Print">
-            <Printer size={15} strokeWidth={2.2} />
+          <button className={`document-card-action ${printing ? 'is-loading' : ''}`} type="button" onClick={handlePrint} disabled={printing} aria-label="Print">
+            {printing ? <LoaderCircle className="spin-icon" size={15} strokeWidth={2.2} /> : <Printer size={15} strokeWidth={2.2} />}
           </button>
         )}
       </div>

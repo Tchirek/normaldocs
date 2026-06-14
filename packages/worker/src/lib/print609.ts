@@ -27,6 +27,7 @@ export async function uploadR2ObjectTo609(
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
+      source_type: 'normaldocs',
       file_name: filename,
       mime_type: mimeType,
       size_bytes: sourceObject.size
