@@ -8,9 +8,10 @@
   "scripts": {
     "dev": "electron electron/main.cjs",
     "dev:core": "tsx src/index.ts",
+    "private:config": "node scripts/write-private-config.cjs",
     "build": "tsc && node scripts/copy-electron.cjs",
     "gui": "npm run build && electron dist/electron/main.cjs",
-    "package:win": "npm run build && electron-builder --win portable",
+    "package:win": "npm run private:config && npm run build && electron-builder --win portable",
     "start": "node --enable-source-maps dist/index.js"
   },
   "dependencies": {
@@ -36,7 +37,13 @@
     "appId": "top.tchirek.normaldocs.daemon",
     "productName": "NormalDocs Daemon",
     "files": [
-      "dist/**/*",
+      "dist/**/*.js",
+      "dist/**/*.cjs",
+      "dist/**/*.map",
+      "!dist/win-unpacked/**",
+      "!dist/*.exe",
+      "!dist/*.7z",
+      "!dist/*.blockmap",
       "build/**/*",
       "package.json"
     ],
@@ -47,6 +54,10 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "private/normaldocs-daemon.config.json",
+        "to": "normaldocs-daemon.config.json"
       }
     ],
     "win": {

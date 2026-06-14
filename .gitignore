@@ -15,6 +15,7 @@ spool/
 documents/
 previews/
 .normaldocs-data/
+packages/daemon/private/
 *.exe
 NUL
 DEVELOPER-HANDOFF*.md

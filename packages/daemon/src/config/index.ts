@@ -14,9 +14,42 @@ export interface DaemonConfig {
 }
 
 function env(name: string, fallback?: string): string {
-  const value = process.env[name] || fallback;
+  const value = process.env[name] || aliasEnv(name) || configValue(name) || fallback;
   if (!value) throw new Error(`${name} is required`);
   return value;
+}
+
+function aliasEnv(name: string): string {
+  const aliases: Record<string, string[]> = {
+    NORMALDOCS_DAEMON_SECRET: ['DAEMON_SECRET'],
+    NORMALDOCS_WORKER_ORIGIN: ['WORKER_ORIGIN'],
+    NORMALDOCS_DATA_DIR: ['DATA_DIR'],
+    NORMALDOCS_LOCAL_PORT: ['LOCAL_PORT'],
+    NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID']
+  };
+  for (const key of aliases[name] || []) {
+    const value = process.env[key];
+    if (value?.trim()) return value.trim();
+  }
+  return '';
+}
+
+let portableConfig: Record<string, unknown> = {};
+
+function configValue(name: string): string {
+  const aliases: Record<string, string[]> = {
+    NORMALDOCS_DAEMON_SECRET: ['NORMALDOCS_DAEMON_SECRET', 'DAEMON_SECRET', 'daemonSecret', 'daemon_secret'],
+    NORMALDOCS_WORKER_ORIGIN: ['NORMALDOCS_WORKER_ORIGIN', 'WORKER_ORIGIN', 'workerOrigin', 'worker_origin'],
+    NORMALDOCS_DATA_DIR: ['NORMALDOCS_DATA_DIR', 'DATA_DIR', 'dataDir', 'data_dir'],
+    NORMALDOCS_LOCAL_PORT: ['NORMALDOCS_LOCAL_PORT', 'LOCAL_PORT', 'localPort', 'local_port'],
+    NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DEVICE_ID', 'NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID', 'deviceId', 'device_id'],
+    LIBREOFFICE_BIN: ['LIBREOFFICE_BIN', 'libreOfficeBin', 'libreoffice_bin']
+  };
+  for (const key of aliases[name] || [name]) {
+    const value = portableConfig[key];
+    if (value !== undefined && value !== null && String(value).trim()) return String(value).trim();
+  }
+  return '';
 }
 
 function findWorkspaceRoot(start: string): string {
@@ -40,7 +73,26 @@ function loadEnvFiles(): string {
   for (const envPath of [path.join(workspaceRoot, '.env'), path.join(process.cwd(), '.env')]) {
     dotenv.config({ path: envPath });
   }
+  portableConfig = loadPortableConfig(workspaceRoot);
   return workspaceRoot;
+}
+
+function loadPortableConfig(workspaceRoot: string): Record<string, unknown> {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const candidates = [
+    path.join(process.cwd(), 'normaldocs-daemon.config.json'),
+    path.join(workspaceRoot, 'normaldocs-daemon.config.json'),
+    resourcesPath ? path.join(resourcesPath, 'normaldocs-daemon.config.json') : '',
+    path.join(path.dirname(process.execPath), 'normaldocs-daemon.config.json')
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(readFileSync(candidate, 'utf8')) as Record<string, unknown>;
+    } catch {
+      // Portable config is optional.
+    }
+  }
+  return {};
 }
 
 const workspaceRoot = loadEnvFiles();

@@ -1,15 +1,16 @@
-const { app, BrowserWindow, Menu, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const { spawn, spawnSync } = require('node:child_process');
-const { existsSync, readFileSync } = require('node:fs');
+const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
 const isBuilt = path.basename(path.dirname(__dirname)) === 'dist';
 const projectRoot = isBuilt ? path.resolve(__dirname, '..', '..') : path.resolve(__dirname, '..');
 const workspaceRoot = findWorkspaceRoot(projectRoot);
-const portableConfig = loadPortableConfig();
+let portableConfig = loadPortableConfig();
 for (const envPath of [path.join(workspaceRoot, '.env'), path.join(projectRoot, '.env')]) {
   require('dotenv').config({ path: envPath });
 }
+applyPortableEnv();
 
 let win = null;
 let child = null;
@@ -33,12 +34,7 @@ function findWorkspaceRoot(start) {
 }
 
 function loadPortableConfig() {
-  const candidates = [
-    path.join(path.dirname(process.execPath), 'normaldocs-daemon.config.json'),
-    path.join(projectRoot, 'normaldocs-daemon.config.json'),
-    path.join(workspaceRoot, 'normaldocs-daemon.config.json')
-  ];
-  for (const candidate of candidates) {
+  for (const candidate of portableConfigCandidates()) {
     try {
       return JSON.parse(readFileSync(candidate, 'utf8'));
     } catch {
@@ -48,10 +44,100 @@ function loadPortableConfig() {
   return {};
 }
 
+function portableConfigCandidates() {
+  return [
+    path.join(path.dirname(process.execPath), 'normaldocs-daemon.config.json'),
+    process.resourcesPath ? path.join(process.resourcesPath, 'normaldocs-daemon.config.json') : '',
+    path.join(projectRoot, 'normaldocs-daemon.config.json'),
+    path.join(workspaceRoot, 'normaldocs-daemon.config.json')
+  ].filter(Boolean);
+}
+
+function writableConfigPath() {
+  return isBuilt
+    ? path.join(path.dirname(process.execPath), 'normaldocs-daemon.config.json')
+    : path.join(workspaceRoot, 'normaldocs-daemon.config.json');
+}
+
+function savePortableConfig(next) {
+  portableConfig = { ...portableConfig, ...next };
+  const target = writableConfigPath();
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, `${JSON.stringify(portableConfig, null, 2)}\n`, 'utf8');
+  applyPortableEnv();
+  return target;
+}
+
+function applyPortableEnv() {
+  for (const [key, value] of Object.entries(portableConfig)) {
+    if (value === undefined || value === null || value === '') continue;
+    const envKey = envNameForConfigKey(key);
+    process.env[envKey] = String(value);
+  }
+  setEnvIfMissing('NORMALDOCS_DAEMON_SECRET', portableConfig.daemonSecret);
+  setEnvIfMissing('NORMALDOCS_DAEMON_SECRET', portableConfig.DAEMON_SECRET);
+}
+
+function setEnvIfMissing(key, value) {
+  if (value && !process.env[key]) {
+    process.env[key] = String(value);
+  }
+}
+
+function envNameForConfigKey(key) {
+  const known = {
+    workerOrigin: 'NORMALDOCS_WORKER_ORIGIN',
+    daemonSecret: 'NORMALDOCS_DAEMON_SECRET',
+    dataDir: 'NORMALDOCS_DATA_DIR',
+    deviceId: 'NORMALDOCS_DEVICE_ID',
+    localPort: 'NORMALDOCS_LOCAL_PORT',
+    libreOfficeBin: 'LIBREOFFICE_BIN',
+    cloudflaredBin: 'NORMALDOCS_CLOUDFLARED_BIN',
+    quickTunnel: 'NORMALDOCS_QUICK_TUNNEL'
+  };
+  if (known[key]) return known[key];
+  return /^[A-Z0-9_]+$/.test(key) ? key : `NORMALDOCS_${key.replace(/[A-Z]/g, (letter) => `_${letter}`).toUpperCase()}`;
+}
+
 function env(name, fallback = '') {
-  const value = process.env[name] || portableConfig[name] || portableConfig[name.replace(/^NORMALDOCS_/, '').toLowerCase()];
+  const value = process.env[name]
+    || aliasEnv(name)
+    || configValue(name);
   const text = value === undefined || value === null ? '' : String(value);
   return text.trim() ? text.trim() : fallback;
+}
+
+function aliasEnv(name) {
+  const aliases = {
+    NORMALDOCS_DAEMON_SECRET: ['DAEMON_SECRET'],
+    NORMALDOCS_WORKER_ORIGIN: ['WORKER_ORIGIN'],
+    NORMALDOCS_DATA_DIR: ['DATA_DIR'],
+    NORMALDOCS_LOCAL_PORT: ['LOCAL_PORT'],
+    NORMALDOCS_DEVICE_ID: ['DAEMON_DEVICE_ID', 'DEVICE_ID']
+  }[name] || [];
+  for (const key of aliases) {
+    if (process.env[key]) return process.env[key];
+  }
+  return '';
+}
+
+function configValue(name) {
+  const aliases = {
+    NORMALDOCS_DAEMON_SECRET: ['NORMALDOCS_DAEMON_SECRET', 'DAEMON_SECRET', 'daemonSecret', 'daemon_secret'],
+    NORMALDOCS_WORKER_ORIGIN: ['NORMALDOCS_WORKER_ORIGIN', 'WORKER_ORIGIN', 'workerOrigin', 'worker_origin'],
+    NORMALDOCS_DATA_DIR: ['NORMALDOCS_DATA_DIR', 'DATA_DIR', 'dataDir', 'data_dir'],
+    NORMALDOCS_LOCAL_PORT: ['NORMALDOCS_LOCAL_PORT', 'LOCAL_PORT', 'localPort', 'local_port'],
+    NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DEVICE_ID', 'NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID', 'deviceId', 'device_id'],
+    NORMALDOCS_CLOUDFLARED_BIN: ['NORMALDOCS_CLOUDFLARED_BIN', 'cloudflaredBin', 'cloudflared_bin'],
+    NORMALDOCS_QUICK_TUNNEL: ['NORMALDOCS_QUICK_TUNNEL', 'quickTunnel', 'quick_tunnel'],
+    LIBREOFFICE_BIN: ['LIBREOFFICE_BIN', 'libreOfficeBin', 'libreoffice_bin']
+  }[name] || [name, name.replace(/^NORMALDOCS_/, '').toLowerCase()];
+  for (const key of aliases) {
+    if (portableConfig[key] !== undefined && portableConfig[key] !== null && String(portableConfig[key]).trim()) {
+      return portableConfig[key];
+    }
+  }
+  return '';
 }
 
 function resolvedDataDir() {
@@ -86,6 +172,13 @@ function push(line, level = 'info') {
   if (!text) return;
   lines.push({ text, level, time: Date.now() });
   while (lines.length > 500) lines.shift();
+  try {
+    const logDir = app.getPath('userData');
+    mkdirSync(logDir, { recursive: true });
+    appendFileSync(path.join(logDir, 'daemon-gui.log'), `${new Date().toISOString()} [${level}] ${text}\n`, 'utf8');
+  } catch {
+    // Logging must never break the GUI.
+  }
   win?.webContents.send('daemon:log', lines.at(-1));
 }
 
@@ -130,14 +223,14 @@ function startDaemon() {
   const builtEntry = path.join(projectRoot, 'dist', 'index.js');
   const useBuiltCore = isBuilt && existsSync(builtEntry);
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const command = useBuiltCore ? 'node' : npm;
+  const command = useBuiltCore ? process.execPath : npm;
   const args = useBuiltCore ? ['--enable-source-maps', builtEntry] : ['run', 'dev:core'];
   child = spawn(command, args, {
-    cwd: projectRoot,
-    env: { ...process.env },
+    cwd: useBuiltCore ? path.dirname(process.execPath) : projectRoot,
+    env: buildDaemonEnv(useBuiltCore),
     windowsHide: true
   });
-  push(`[gui] starting daemon via ${useBuiltCore ? 'dist/index.js' : 'npm run dev:core'}`);
+  push(`[gui] starting daemon via ${useBuiltCore ? 'embedded runtime' : 'npm run dev:core'}`);
   if (!env('NORMALDOCS_DAEMON_SECRET')) {
     push('[gui] NORMALDOCS_DAEMON_SECRET is missing; the Worker will reject sync requests.', 'error');
   }
@@ -159,6 +252,24 @@ function startDaemon() {
   startTunnel();
   win?.webContents.send('daemon:status', status());
   return status();
+}
+
+function buildDaemonEnv(useBuiltCore = false) {
+  const daemonSecret = env('NORMALDOCS_DAEMON_SECRET');
+  const next = {
+    ...process.env,
+    NORMALDOCS_WORKER_ORIGIN: env('NORMALDOCS_WORKER_ORIGIN', 'https://api.docs.tchirek.top').replace(/\/+$/, ''),
+    NORMALDOCS_DAEMON_SECRET: daemonSecret,
+    DAEMON_SECRET: daemonSecret,
+    NORMALDOCS_DATA_DIR: resolvedDataDir(),
+    NORMALDOCS_DEVICE_ID: env('NORMALDOCS_DEVICE_ID', env('NORMALDOCS_DAEMON_DEVICE_ID', '')),
+    NORMALDOCS_LOCAL_PORT: String(Number(env('NORMALDOCS_LOCAL_PORT', '8792')) || 8792),
+    LIBREOFFICE_BIN: env('LIBREOFFICE_BIN', 'soffice')
+  };
+  if (useBuiltCore) {
+    next.ELECTRON_RUN_AS_NODE = '1';
+  }
+  return next;
 }
 
 function stopDaemon() {
@@ -231,6 +342,18 @@ async function restartDaemon() {
   stopDaemon();
   await new Promise((resolve) => setTimeout(resolve, 250));
   return startDaemon();
+}
+
+async function chooseDataDir() {
+  const result = await dialog.showOpenDialog(win, {
+    title: 'Choose NormalDocs sync folder',
+    defaultPath: resolvedDataDir(),
+    properties: ['openDirectory', 'createDirectory']
+  });
+  if (result.canceled || !result.filePaths[0]) return status();
+  savePortableConfig({ NORMALDOCS_DATA_DIR: result.filePaths[0] });
+  push(`[gui] sync folder changed to ${result.filePaths[0]}`);
+  return restartDaemon();
 }
 
 function pageHtml() {
@@ -361,6 +484,7 @@ function pageHtml() {
       <div class="actions">
         <button id="restart" class="primary">Restart Sync</button>
         <button id="stop">Stop</button>
+        <button id="chooseData">Choose Sync Folder</button>
         <button id="openWeb">Open NormalDocs</button>
         <button id="openData">Open Data Folder</button>
         <button id="openHealth">Open Health</button>
@@ -429,6 +553,7 @@ function pageHtml() {
     api.onStatus(renderStatus);
     document.getElementById('restart').onclick = () => api.restart().then(renderStatus);
     document.getElementById('stop').onclick = () => api.stop().then(renderStatus);
+    document.getElementById('chooseData').onclick = () => api.chooseDataDir().then(renderStatus);
     document.getElementById('openWeb').onclick = () => api.openWeb();
     document.getElementById('openData').onclick = () => api.openData();
     document.getElementById('openHealth').onclick = () => api.openHealth();
@@ -449,12 +574,15 @@ function createWindow() {
     title: 'NormalDocs Daemon',
     backgroundColor: '#f7f6f2',
     icon: path.join(projectRoot, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    autoHideMenuBar: true,
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false
     }
   });
+  win.once('ready-to-show', () => win?.show());
   win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(pageHtml())}`);
 }
 
@@ -464,12 +592,20 @@ ipcMain.handle('daemon:restart', () => restartDaemon());
 ipcMain.handle('daemon:status', () => status());
 ipcMain.handle('daemon:open-health', () => shell.openExternal(`http://127.0.0.1:${diagnostics().localPort}/health`));
 ipcMain.handle('daemon:open-web', () => shell.openExternal('https://sicnu.docs.tchirek.top'));
-ipcMain.handle('daemon:open-data', () => shell.openPath(resolvedDataDir()));
+ipcMain.handle('daemon:open-data', () => {
+  mkdirSync(resolvedDataDir(), { recursive: true });
+  return shell.openPath(resolvedDataDir());
+});
+ipcMain.handle('daemon:choose-data-dir', () => chooseDataDir());
 
 const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) {
   app.quit();
 } else {
+  app.setName('NormalDocs Daemon');
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('top.tchirek.normaldocs.daemon');
+  }
   app.on('second-instance', () => {
     if (!win) return;
     if (win.isMinimized()) win.restore();
