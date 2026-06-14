@@ -80,6 +80,8 @@ async function main() {
     running = true;
     try {
       await catchUp(client, config);
+    } catch (error) {
+      console.warn('[normaldocs] sync catch-up failed', error instanceof Error ? error.message : error);
     } finally {
       running = false;
     }

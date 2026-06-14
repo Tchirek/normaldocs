@@ -6,6 +6,7 @@ const path = require('node:path');
 const isBuilt = path.basename(path.dirname(__dirname)) === 'dist';
 const projectRoot = isBuilt ? path.resolve(__dirname, '..', '..') : path.resolve(__dirname, '..');
 const workspaceRoot = findWorkspaceRoot(projectRoot);
+const resourcesRoot = resolveResourcesRoot();
 let portableConfig = loadPortableConfig();
 for (const envPath of [path.join(workspaceRoot, '.env'), path.join(projectRoot, '.env')]) {
   require('dotenv').config({ path: envPath });
@@ -47,10 +48,16 @@ function loadPortableConfig() {
 function portableConfigCandidates() {
   return [
     path.join(path.dirname(process.execPath), 'normaldocs-daemon.config.json'),
-    process.resourcesPath ? path.join(process.resourcesPath, 'normaldocs-daemon.config.json') : '',
+    path.join(resourcesRoot, 'normaldocs-daemon.config.json'),
     path.join(projectRoot, 'normaldocs-daemon.config.json'),
     path.join(workspaceRoot, 'normaldocs-daemon.config.json')
   ].filter(Boolean);
+}
+
+function resolveResourcesRoot() {
+  if (process.resourcesPath) return process.resourcesPath;
+  if (isBuilt) return path.join(path.dirname(process.execPath), 'resources');
+  return projectRoot;
 }
 
 function writableConfigPath() {
@@ -129,6 +136,7 @@ function configValue(name) {
     NORMALDOCS_LOCAL_PORT: ['NORMALDOCS_LOCAL_PORT', 'LOCAL_PORT', 'localPort', 'local_port'],
     NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DEVICE_ID', 'NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID', 'deviceId', 'device_id'],
     NORMALDOCS_CLOUDFLARED_BIN: ['NORMALDOCS_CLOUDFLARED_BIN', 'cloudflaredBin', 'cloudflared_bin'],
+    NORMALDOCS_RESOURCES_PATH: ['NORMALDOCS_RESOURCES_PATH', 'resourcesPath', 'resources_path'],
     NORMALDOCS_QUICK_TUNNEL: ['NORMALDOCS_QUICK_TUNNEL', 'quickTunnel', 'quick_tunnel'],
     LIBREOFFICE_BIN: ['LIBREOFFICE_BIN', 'libreOfficeBin', 'libreoffice_bin']
   }[name] || [name, name.replace(/^NORMALDOCS_/, '').toLowerCase()];
@@ -169,12 +177,26 @@ function resolveLibreOfficeLabel() {
 
 function vendorLibreOfficeCandidates() {
   if (process.platform !== 'win32') return [];
-  const root = path.join(projectRoot, 'vendor', 'libreoffice', 'win');
-  return [
+  const roots = uniquePaths([
+    path.join(resourcesRoot, 'vendor', 'libreoffice', 'win'),
+    path.join(projectRoot, 'vendor', 'libreoffice', 'win'),
+    path.join(path.dirname(process.execPath), 'resources', 'vendor', 'libreoffice', 'win')
+  ]);
+  return roots.flatMap((root) => [
     path.join(root, 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe'),
     path.join(root, 'LibreOffice', 'program', 'soffice.exe'),
     path.join(root, 'program', 'soffice.exe')
-  ];
+  ]);
+}
+
+function uniquePaths(values) {
+  const seen = new Set();
+  return values.filter((value) => {
+    const key = path.resolve(value).toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function push(line, level = 'info') {
@@ -208,6 +230,7 @@ function diagnostics() {
   return {
     projectRoot,
     workspaceRoot,
+    resourcesRoot,
     workerOrigin,
     deviceId,
     dataDir,
@@ -274,7 +297,8 @@ function buildDaemonEnv(useBuiltCore = false) {
     NORMALDOCS_DATA_DIR: resolvedDataDir(),
     NORMALDOCS_DEVICE_ID: env('NORMALDOCS_DEVICE_ID', env('NORMALDOCS_DAEMON_DEVICE_ID', '')),
     NORMALDOCS_LOCAL_PORT: String(Number(env('NORMALDOCS_LOCAL_PORT', '8792')) || 8792),
-    LIBREOFFICE_BIN: env('LIBREOFFICE_BIN', 'soffice')
+    NORMALDOCS_RESOURCES_PATH: resourcesRoot,
+    LIBREOFFICE_BIN: normalizeExecutablePath(resolveLibreOfficeLabel(), 'soffice')
   };
   if (useBuiltCore) {
     next.ELECTRON_RUN_AS_NODE = '1';
@@ -295,10 +319,18 @@ function stopDaemon() {
 function cloudflaredPath() {
   const configured = env('NORMALDOCS_CLOUDFLARED_BIN');
   if (configured && existsSync(configured)) return configured;
-  const bundled = path.join(projectRoot, 'vendor', 'cloudflared', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
-  if (existsSync(bundled)) return bundled;
+  const candidates = uniquePaths([
+    path.join(resourcesRoot, 'vendor', 'cloudflared', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared'),
+    path.join(projectRoot, 'vendor', 'cloudflared', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared')
+  ]);
+  const bundled = candidates.find((candidate) => existsSync(candidate));
+  if (bundled) return bundled;
   const fromPath = commandPath('cloudflared');
   return fromPath || null;
+}
+
+function normalizeExecutablePath(value, fallback) {
+  return value && !String(value).includes('not found') ? value : fallback;
 }
 
 function startTunnel() {

@@ -30,7 +30,8 @@ function aliasEnv(name: string): string {
     NORMALDOCS_WORKER_ORIGIN: ['WORKER_ORIGIN'],
     NORMALDOCS_DATA_DIR: ['DATA_DIR'],
     NORMALDOCS_LOCAL_PORT: ['LOCAL_PORT'],
-    NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID']
+    NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID'],
+    NORMALDOCS_RESOURCES_PATH: ['RESOURCES_PATH']
   };
   for (const key of aliases[name] || []) {
     const value = process.env[key];
@@ -49,6 +50,7 @@ function configValue(name: string): string {
     NORMALDOCS_LOCAL_PORT: ['NORMALDOCS_LOCAL_PORT', 'LOCAL_PORT', 'localPort', 'local_port'],
     NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DEVICE_ID', 'NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID', 'deviceId', 'device_id'],
     LIBREOFFICE_BIN: ['LIBREOFFICE_BIN', 'libreOfficeBin', 'libreoffice_bin'],
+    NORMALDOCS_RESOURCES_PATH: ['NORMALDOCS_RESOURCES_PATH', 'resourcesPath', 'resources_path'],
     NORMALDOCS_ALLOW_LOW_FIDELITY_OFFICE_FALLBACK: [
       'NORMALDOCS_ALLOW_LOW_FIDELITY_OFFICE_FALLBACK',
       'allowLowFidelityOfficeFallback',
@@ -146,13 +148,30 @@ async function resolveLibreOffice(configured: string): Promise<string> {
 
 function vendorLibreOfficeBin(): string | null {
   if (process.platform !== 'win32') return null;
-  const root = path.resolve(workspaceRoot, 'packages', 'daemon', 'vendor', 'libreoffice', 'win');
-  const candidates = [
+  const roots = uniquePaths([
+    optionalEnv('NORMALDOCS_RESOURCES_PATH')
+      ? path.join(path.resolve(optionalEnv('NORMALDOCS_RESOURCES_PATH')), 'vendor', 'libreoffice', 'win')
+      : '',
+    path.resolve(workspaceRoot, 'packages', 'daemon', 'vendor', 'libreoffice', 'win'),
+    path.resolve(workspaceRoot, 'vendor', 'libreoffice', 'win'),
+    path.join(path.dirname(process.execPath), 'resources', 'vendor', 'libreoffice', 'win')
+  ].filter(Boolean));
+  const candidates = roots.flatMap((root) => [
     path.join(root, 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe'),
     path.join(root, 'LibreOffice', 'program', 'soffice.exe'),
     path.join(root, 'program', 'soffice.exe')
-  ];
+  ]);
   return candidates.find((candidate) => existsSync(candidate)) || candidates[0];
+}
+
+function uniquePaths(values: string[]): string[] {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    const key = path.resolve(value).toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 async function resolveDeviceId(dataDir: string): Promise<string> {
