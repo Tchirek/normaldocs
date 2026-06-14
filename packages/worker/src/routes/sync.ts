@@ -108,6 +108,63 @@ syncRoute.post('/claim', async (c) => {
   return c.json({ items });
 });
 
+syncRoute.post('/repair-previews', async (c) => {
+  const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
+  if (unauthorized) return unauthorized;
+  const now = Date.now();
+  const rows = await c.env.DB.prepare(
+    `SELECT * FROM documents
+     WHERE status IN ('ready', 'failed')
+       AND (
+         status = 'failed'
+         OR preview_kind IS NULL
+         OR preview_manifest_key IS NULL
+         OR preview_count IS NULL
+         OR aspect_ratio IS NULL
+         OR r2_key_thumb IS NULL
+       )
+     ORDER BY uploaded_at ASC
+     LIMIT 120`
+  ).all<DocumentRow>();
+
+  const repairIds: string[] = [];
+  for (const row of rows.results || []) {
+    if (row.status === 'ready' && row.r2_key_thumb && row.preview_manifest_key) {
+      const [thumb, manifest] = await Promise.all([
+        c.env.R2.head(row.r2_key_thumb).catch(() => null),
+        c.env.R2.head(row.preview_manifest_key).catch(() => null)
+      ]);
+      if (thumb && manifest) continue;
+    }
+    repairIds.push(row.id);
+  }
+
+  for (const id of repairIds) {
+    await c.env.DB.prepare(
+      `UPDATE documents
+       SET status = 'pending',
+           error_message = NULL,
+           claim_device_id = NULL,
+           claim_token = NULL,
+           claim_expires_at = NULL,
+           preview_kind = NULL,
+           preview_manifest_key = NULL,
+           preview_count = NULL,
+           r2_key_thumb = NULL,
+           r2_key_web_prefix = NULL,
+           r2_key_pdf = NULL,
+           blur_up_base64 = NULL,
+           processed_at = NULL
+       WHERE id = ?`
+    ).bind(id).run();
+  }
+
+  if (repairIds.length > 0) {
+    await emitRuntimeEvent(c.env, 'document:repair-previews', { count: repairIds.length, at: now });
+  }
+  return c.json({ ok: true, repaired: repairIds.length, ids: repairIds });
+});
+
 syncRoute.get('/download/:id', async (c) => {
   const unauthorized = await requireDaemon(c.req.raw, c.env.DAEMON_SECRET);
   if (unauthorized) return unauthorized;

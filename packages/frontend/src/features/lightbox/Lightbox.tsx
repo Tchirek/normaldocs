@@ -38,6 +38,9 @@ export function Lightbox({
   const scrimRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const readerRef = useRef<HTMLDivElement | null>(null);
+  const openAnimationStartedRef = useRef(false);
+  const closeAnimationStartedRef = useRef(false);
+  const callbacksRef = useRef({ onOpened, onClosed });
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [likePending, setLikePending] = useState(false);
   const [printing, setPrinting] = useState(false);
@@ -55,6 +58,10 @@ export function Lightbox({
   }, [sourceRect, target.height, target.width]);
 
   useEffect(() => {
+    callbacksRef.current = { onOpened, onClosed };
+  }, [onClosed, onOpened]);
+
+  useEffect(() => {
     setLikePending(false);
     setPrinting(false);
   }, [item.id]);
@@ -63,6 +70,9 @@ export function Lightbox({
     const stage = stageRef.current;
     const scrim = scrimRef.current;
     if (!stage || !scrim || phase !== 'opening') return;
+    if (openAnimationStartedRef.current) return;
+    openAnimationStartedRef.current = true;
+    closeAnimationStartedRef.current = false;
     document.body.classList.add('viewer-lock');
     stage.style.transformOrigin = 'top left';
     stage.style.borderRadius = `${sourceRadius}px`;
@@ -80,18 +90,20 @@ export function Lightbox({
       scrimAnimation.commitStyles();
       stage.style.transform = 'translate3d(0, 0, 0) scale(1, 1)';
       stage.style.borderRadius = '0px';
-      onOpened();
+      callbacksRef.current.onOpened();
     };
     stageAnimation.oncancel = () => {
       document.body.classList.remove('viewer-lock');
-      onClosed();
+      callbacksRef.current.onClosed();
     };
-  }, [onClosed, onOpened, phase, sourceRadius, sourceTransform]);
+  }, [phase, sourceRadius, sourceTransform]);
 
   useEffect(() => {
     const stage = stageRef.current;
     const scrim = scrimRef.current;
     if (!stage || !scrim || phase !== 'closing') return;
+    if (closeAnimationStartedRef.current) return;
+    closeAnimationStartedRef.current = true;
     document.body.classList.add('viewer-lock');
     const fromTransform = stage.style.transform || 'translate3d(0, 0, 0) scale(1, 1)';
     const stageAnimation = stage.animate([
@@ -107,14 +119,14 @@ export function Lightbox({
       stage.style.opacity = '0';
       requestAnimationFrame(() => requestAnimationFrame(() => {
         document.body.classList.remove('viewer-lock');
-        onClosed();
+        callbacksRef.current.onClosed();
       }));
     };
     stageAnimation.oncancel = () => {
       document.body.classList.remove('viewer-lock');
-      onClosed();
+      callbacksRef.current.onClosed();
     };
-  }, [onClosed, phase]);
+  }, [phase]);
 
   const closeByGesture = (dy: number) => {
     const stage = stageRef.current;

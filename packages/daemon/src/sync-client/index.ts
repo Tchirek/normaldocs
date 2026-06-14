@@ -47,6 +47,17 @@ export class SyncClient {
     return Array.isArray(body.items) ? body.items : [];
   }
 
+  async repairMissingPreviews(): Promise<number> {
+    const response = await fetch(`${this.config.workerOrigin}/api/sync/repair-previews`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ deviceId: this.config.deviceId })
+    });
+    if (!response.ok) throw new Error(`repair_previews_failed:${response.status}`);
+    const body = await response.json() as { repaired?: number };
+    return Number.isFinite(body.repaired) ? Number(body.repaired) : 0;
+  }
+
   downloadUrl(id: string, claimToken: string): string {
     return `${this.config.workerOrigin}/api/sync/download/${encodeURIComponent(id)}?claimToken=${encodeURIComponent(claimToken)}`;
   }

@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('normalDocsDaemon', {
   start: () => ipcRenderer.invoke('daemon:start'),
   stop: () => ipcRenderer.invoke('daemon:stop'),
   restart: () => ipcRenderer.invoke('daemon:restart'),
+  repairPreviews: () => ipcRenderer.invoke('daemon:repair-previews'),
   status: () => ipcRenderer.invoke('daemon:status'),
   openHealth: () => ipcRenderer.invoke('daemon:open-health'),
   openWeb: () => ipcRenderer.invoke('daemon:open-web'),

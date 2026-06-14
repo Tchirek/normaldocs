@@ -16,6 +16,7 @@ applyPortableEnv();
 let win = null;
 let child = null;
 let tunnel = null;
+let quitting = false;
 const lines = [];
 
 function findWorkspaceRoot(start) {
@@ -211,7 +212,16 @@ function push(line, level = 'info') {
   } catch {
     // Logging must never break the GUI.
   }
-  win?.webContents.send('daemon:log', lines.at(-1));
+  safeSend('daemon:log', lines.at(-1));
+}
+
+function safeSend(channel, payload) {
+  try {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    win.webContents.send(channel, payload);
+  } catch {
+    // The window may already be gone during app shutdown.
+  }
 }
 
 function metrics() {
@@ -274,16 +284,16 @@ function startDaemon() {
   child.on('error', (error) => {
     push(`[gui] daemon spawn failed: ${error.message}`, 'error');
     child = null;
-    win?.webContents.send('daemon:status', status());
+    safeSend('daemon:status', status());
   });
   child.on('exit', (code, signal) => {
     push(`[gui] daemon exited code=${code ?? 'null'} signal=${signal ?? 'null'}`, code === 0 ? 'info' : 'warn');
     child = null;
     stopTunnel();
-    win?.webContents.send('daemon:status', status());
+    safeSend('daemon:status', status());
   });
   startTunnel();
-  win?.webContents.send('daemon:status', status());
+  safeSend('daemon:status', status());
   return status();
 }
 
@@ -312,7 +322,7 @@ function stopDaemon() {
   child.kill();
   child = null;
   stopTunnel();
-  win?.webContents.send('daemon:status', status());
+  safeSend('daemon:status', status());
   return status();
 }
 
@@ -396,6 +406,32 @@ async function chooseDataDir() {
   savePortableConfig({ NORMALDOCS_DATA_DIR: result.filePaths[0] });
   push(`[gui] sync folder changed to ${result.filePaths[0]}`);
   return restartDaemon();
+}
+
+async function repairMissingPreviews() {
+  const workerOrigin = env('NORMALDOCS_WORKER_ORIGIN', 'https://api.docs.tchirek.top').replace(/\/+$/, '');
+  const secret = env('NORMALDOCS_DAEMON_SECRET');
+  if (!secret) {
+    push('[gui] preview repair failed: NORMALDOCS_DAEMON_SECRET missing', 'error');
+    return status();
+  }
+  try {
+    const response = await fetch(`${workerOrigin}/api/sync/repair-previews`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: env('NORMALDOCS_DEVICE_ID', env('NORMALDOCS_DAEMON_DEVICE_ID', 'normaldocs-gui')) })
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      push(`[gui] preview repair failed: ${response.status}`, 'error');
+    } else {
+      push(`[gui] queued ${Number(body.repaired || 0)} documents for preview repair`);
+      if (!child) startDaemon();
+    }
+  } catch (error) {
+    push(`[gui] preview repair failed: ${error.message}`, 'error');
+  }
+  return status();
 }
 
 function pageHtml() {
@@ -525,6 +561,7 @@ function pageHtml() {
       <p id="summary" class="summary">Starting the local preview daemon. Original documents stay in R2; this app only claims work, generates preview assets, and reports results back to the Worker.</p>
       <div class="actions">
         <button id="restart" class="primary">Restart Sync</button>
+        <button id="repair">Repair Missing Previews</button>
         <button id="stop">Stop</button>
         <button id="chooseData">Choose Sync Folder</button>
         <button id="openWeb">Open NormalDocs</button>
@@ -594,6 +631,7 @@ function pageHtml() {
     api.onLog(() => api.status().then(renderStatus));
     api.onStatus(renderStatus);
     document.getElementById('restart').onclick = () => api.restart().then(renderStatus);
+    document.getElementById('repair').onclick = () => api.repairPreviews().then(renderStatus);
     document.getElementById('stop').onclick = () => api.stop().then(renderStatus);
     document.getElementById('chooseData').onclick = () => api.chooseDataDir().then(renderStatus);
     document.getElementById('openWeb').onclick = () => api.openWeb();
@@ -631,6 +669,7 @@ function createWindow() {
 ipcMain.handle('daemon:start', () => startDaemon());
 ipcMain.handle('daemon:stop', () => stopDaemon());
 ipcMain.handle('daemon:restart', () => restartDaemon());
+ipcMain.handle('daemon:repair-previews', () => repairMissingPreviews());
 ipcMain.handle('daemon:status', () => status());
 ipcMain.handle('daemon:open-health', () => shell.openExternal(`http://127.0.0.1:${diagnostics().localPort}/health`));
 ipcMain.handle('daemon:open-web', () => shell.openExternal('https://sicnu.docs.tchirek.top'));
@@ -656,7 +695,10 @@ if (!singleInstance) {
   app.whenReady().then(createWindow);
 }
 
-app.on('before-quit', () => stopDaemon());
+app.on('before-quit', () => {
+  quitting = true;
+  stopDaemon();
+});
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

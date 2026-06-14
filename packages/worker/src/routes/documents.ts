@@ -15,6 +15,51 @@ function clampLimit(value: string | null): number {
   return Math.max(1, Math.min(parsed, 72));
 }
 
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function filenameSearchParts(query: string): string[] {
+  return query
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}._-]+/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 8);
+}
+
+async function searchDocumentsByFilename(env: Env, q: string, limit: number, offset: number): Promise<{ rows: DocumentRow[]; total: number }> {
+  const parts = filenameSearchParts(q);
+  if (parts.length === 0) return { rows: [], total: 0 };
+  const compact = parts.join('');
+  const tokenClauses = parts.map(() => `LOWER(filename) LIKE ? ESCAPE '\\'`).join(' AND ');
+  const tokenParams = parts.map((part) => `%${escapeLike(part)}%`);
+  const compactParam = `%${escapeLike(compact)}%`;
+  const where = compact && compact !== parts[0]
+    ? `((${tokenClauses}) OR LOWER(filename) LIKE ? ESCAPE '\\')`
+    : `(${tokenClauses})`;
+  const params = compact && compact !== parts[0] ? [...tokenParams, compactParam] : tokenParams;
+  const [result, count] = await Promise.all([
+    env.DB.prepare(
+      `SELECT * FROM documents
+       WHERE ${where}
+       ORDER BY
+         CASE
+           WHEN LOWER(filename) = ? THEN 0
+           WHEN LOWER(filename) LIKE ? ESCAPE '\\' THEN 1
+           ELSE 2
+         END,
+         uploaded_at DESC,
+         id DESC
+       LIMIT ? OFFSET ?`
+    ).bind(...params, compact, `${escapeLike(compact)}%`, limit, offset).all<DocumentRow>(),
+    env.DB.prepare(`SELECT COUNT(*) AS total FROM documents WHERE ${where}`).bind(...params).first<{ total: number }>()
+  ]);
+  return { rows: result.results || [], total: count?.total || 0 };
+}
+
 async function serializeRows(env: Env, rows: DocumentRow[], viewerId: string | null) {
   const likeMap = await documentLikeInfo(env, rows.map((row) => row.id), viewerId);
   const viewMap = await documentViewInfo(env, rows.map((row) => row.id));
@@ -117,23 +162,29 @@ documentsRoute.get('/', async (c) => {
   let rows: DocumentRow[] = [];
   let total = 0;
   if (q) {
+    const filenameResult = await searchDocumentsByFilename(c.env, q, limit, offset);
+    rows = filenameResult.rows;
+    total = filenameResult.total;
     const parts = q.replace(/["*]/g, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 6);
     const ftsQuery = parts.map((part) => `${part}*`).join(' ') || q;
-    const [result, count] = await Promise.all([
-      c.env.DB.prepare(
-      `SELECT d.* FROM document_fts f
-       JOIN documents d ON d.id = f.document_id
-       WHERE document_fts MATCH ?
-       ORDER BY rank
-       LIMIT ? OFFSET ?`
-      ).bind(ftsQuery, limit, offset).all<DocumentRow>(),
-      c.env.DB.prepare(
-        `SELECT COUNT(*) AS total FROM document_fts
-         WHERE document_fts MATCH ?`
-      ).bind(ftsQuery).first<{ total: number }>()
-    ]);
-    rows = result.results || [];
-    total = count?.total || 0;
+    if (rows.length < limit) {
+      const seen = new Set(rows.map((row) => row.id));
+      const remaining = limit - rows.length;
+      const fts = await c.env.DB.prepare(
+        `SELECT d.* FROM document_fts f
+         JOIN documents d ON d.id = f.document_id
+         WHERE document_fts MATCH ?
+         ORDER BY rank
+         LIMIT ?`
+      ).bind(ftsQuery, remaining + seen.size).all<DocumentRow>().catch(() => ({ results: [] as DocumentRow[] }));
+      for (const row of fts.results || []) {
+        if (seen.has(row.id)) continue;
+        rows.push(row);
+        seen.add(row.id);
+        if (rows.length >= limit) break;
+      }
+      total = Math.max(total, rows.length);
+    }
   } else {
     const [result, count] = await Promise.all([
       c.env.DB.prepare(

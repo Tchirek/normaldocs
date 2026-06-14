@@ -86,6 +86,12 @@ async function main() {
       running = false;
     }
   };
+  try {
+    const repaired = await client.repairMissingPreviews();
+    if (repaired > 0) console.log(`[normaldocs] queued ${repaired} documents for preview repair`);
+  } catch (error) {
+    console.warn('[normaldocs] preview repair scan failed', error instanceof Error ? error.message : error);
+  }
   await wake();
   setInterval(() => void wake(), 30_000);
   for (;;) {

@@ -43,7 +43,9 @@ export function DocumentPreview({ item, readerRef }: { item: DocumentItem; reade
   return (
     <div ref={readerRef} className="document-reader" data-preview-kind={item.previewKind || 'pending'}>
       <ReaderHeader item={item} />
-      {renderPreview(item, manifest)}
+      <div className="document-reader-content">
+        {renderPreview(item, manifest)}
+      </div>
     </div>
   );
 }
@@ -104,7 +106,7 @@ function DocHtmlPreview({ url, paper }: { url: string; paper: PaperInfo }) {
   if (html === null) return <ReaderSkeleton paper={paper} label="Loading document preview" />;
 
   return (
-    <article className="paper-page docx-paper" style={paperStyle(paper)}>
+    <article className="paper-page docx-paper preview-reveal" style={paperStyle(paper)}>
       <div className="docx-paper-body" dangerouslySetInnerHTML={{ __html: html }} />
     </article>
   );
@@ -140,12 +142,12 @@ function PdfPreview({ url, pages, paper }: { url: string; pages: PreviewManifest
   if (!pageCount) return <ReaderSkeleton paper={paper} label="Loading PDF pages" />;
 
   return (
-    <>
+    <div className="preview-reveal">
       {Array.from({ length: pageCount }, (_, index) => {
         const page = pages.find((entry) => entry.index === index + 1);
         return <PdfPage key={index + 1} pdfRef={pdfRef} pageNumber={index + 1} pageInfo={page} paper={paper} />;
       })}
-    </>
+    </div>
   );
 }
 
@@ -227,7 +229,7 @@ function SheetPreview({ item, manifest }: { item: DocumentItem; manifest: Previe
     : A4_PAPER;
 
   return (
-    <div className="sheet-preview">
+    <div className="sheet-preview preview-reveal">
       {sheets.length > 1 && (
         <div className="sheet-tabs">
           {sheets.map((entry) => (
