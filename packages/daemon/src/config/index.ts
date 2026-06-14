@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import dotenv from 'dotenv';
@@ -11,12 +11,17 @@ export interface DaemonConfig {
   dataDir: string;
   libreOfficeBin: string;
   localPort: number;
+  allowLowFidelityOfficeFallback: boolean;
 }
 
 function env(name: string, fallback?: string): string {
   const value = process.env[name] || aliasEnv(name) || configValue(name) || fallback;
   if (!value) throw new Error(`${name} is required`);
   return value;
+}
+
+function optionalEnv(name: string, fallback = ''): string {
+  return process.env[name] || aliasEnv(name) || configValue(name) || fallback;
 }
 
 function aliasEnv(name: string): string {
@@ -43,7 +48,12 @@ function configValue(name: string): string {
     NORMALDOCS_DATA_DIR: ['NORMALDOCS_DATA_DIR', 'DATA_DIR', 'dataDir', 'data_dir'],
     NORMALDOCS_LOCAL_PORT: ['NORMALDOCS_LOCAL_PORT', 'LOCAL_PORT', 'localPort', 'local_port'],
     NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DEVICE_ID', 'NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID', 'deviceId', 'device_id'],
-    LIBREOFFICE_BIN: ['LIBREOFFICE_BIN', 'libreOfficeBin', 'libreoffice_bin']
+    LIBREOFFICE_BIN: ['LIBREOFFICE_BIN', 'libreOfficeBin', 'libreoffice_bin'],
+    NORMALDOCS_ALLOW_LOW_FIDELITY_OFFICE_FALLBACK: [
+      'NORMALDOCS_ALLOW_LOW_FIDELITY_OFFICE_FALLBACK',
+      'allowLowFidelityOfficeFallback',
+      'allow_low_fidelity_office_fallback'
+    ]
   };
   for (const key of aliases[name] || [name]) {
     const value = portableConfig[key];
@@ -136,7 +146,13 @@ async function resolveLibreOffice(configured: string): Promise<string> {
 
 function vendorLibreOfficeBin(): string | null {
   if (process.platform !== 'win32') return null;
-  return path.resolve(workspaceRoot, 'packages', 'daemon', 'vendor', 'libreoffice', 'win', 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe');
+  const root = path.resolve(workspaceRoot, 'packages', 'daemon', 'vendor', 'libreoffice', 'win');
+  const candidates = [
+    path.join(root, 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe'),
+    path.join(root, 'LibreOffice', 'program', 'soffice.exe'),
+    path.join(root, 'program', 'soffice.exe')
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) || candidates[0];
 }
 
 async function resolveDeviceId(dataDir: string): Promise<string> {
@@ -166,6 +182,7 @@ export async function loadConfig(): Promise<DaemonConfig> {
     deviceId: await resolveDeviceId(dataDir),
     dataDir,
     libreOfficeBin,
-    localPort: Number(process.env.NORMALDOCS_LOCAL_PORT || 8792)
+    localPort: Number(process.env.NORMALDOCS_LOCAL_PORT || configValue('NORMALDOCS_LOCAL_PORT') || 8792),
+    allowLowFidelityOfficeFallback: optionalEnv('NORMALDOCS_ALLOW_LOW_FIDELITY_OFFICE_FALLBACK', 'false').toLowerCase() === 'true'
   };
 }

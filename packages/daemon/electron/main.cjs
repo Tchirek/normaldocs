@@ -154,8 +154,8 @@ function commandPath(command) {
 function resolveLibreOfficeLabel() {
   const configured = env('LIBREOFFICE_BIN', 'soffice');
   if (configured !== 'soffice' && existsSync(configured)) return configured;
-  const vendor = path.join(projectRoot, 'vendor', 'libreoffice', 'win', 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe');
-  if (process.platform === 'win32' && existsSync(vendor)) return vendor;
+  const vendor = vendorLibreOfficeCandidates().find((candidate) => existsSync(candidate));
+  if (vendor) return vendor;
   const fromPath = commandPath(configured || 'soffice');
   if (fromPath) return fromPath;
   const candidates = process.platform === 'win32'
@@ -165,6 +165,16 @@ function resolveLibreOfficeLabel() {
       ]
     : ['/usr/bin/soffice', '/usr/local/bin/soffice'];
   return candidates.find((candidate) => existsSync(candidate)) || `${configured} (not found)`;
+}
+
+function vendorLibreOfficeCandidates() {
+  if (process.platform !== 'win32') return [];
+  const root = path.join(projectRoot, 'vendor', 'libreoffice', 'win');
+  return [
+    path.join(root, 'LibreOfficePortable', 'App', 'libreoffice', 'program', 'soffice.exe'),
+    path.join(root, 'LibreOffice', 'program', 'soffice.exe'),
+    path.join(root, 'program', 'soffice.exe')
+  ];
 }
 
 function push(line, level = 'info') {

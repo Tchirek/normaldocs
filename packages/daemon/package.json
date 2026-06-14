@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "electron electron/main.cjs",
     "dev:core": "tsx src/index.ts",
+    "vendor:libreoffice:win": "node scripts/prepare-libreoffice-win.cjs",
     "private:config": "node scripts/write-private-config.cjs",
     "build": "tsc && node scripts/copy-electron.cjs",
     "gui": "npm run build && electron dist/electron/main.cjs",

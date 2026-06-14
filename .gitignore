@@ -16,6 +16,8 @@ documents/
 previews/
 .normaldocs-data/
 packages/daemon/private/
+packages/daemon/vendor/libreoffice/win/**
+!packages/daemon/vendor/libreoffice/win/.gitkeep
 *.exe
 NUL
 DEVELOPER-HANDOFF*.md

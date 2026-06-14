@@ -33,11 +33,17 @@ interface PdfInfo {
   pages: Array<{ index: number; widthPt: number; heightPt: number }>;
 }
 
+interface PdfTextPage {
+  getTextContent(): Promise<{ items: Array<{ str?: string }> }>;
+  cleanup?(): void;
+}
+
 const A4_RATIO = 210 / 297;
 const MAX_TEXT_SUMMARY = 20_000;
 const MAX_SHEETS = 24;
 const MAX_ROWS = 240;
 const MAX_COLS = 60;
+const OFFICE_EXTS = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx']);
 
 export async function generatePreview(config: DaemonConfig, inputPath: string, documentId: string): Promise<GeneratedPreview> {
   const ext = extension(inputPath);
@@ -46,13 +52,43 @@ export async function generatePreview(config: DaemonConfig, inputPath: string, d
   await mkdir(workDir, { recursive: true });
 
   if (ext === 'pdf') return generatePdfPreview(inputPath, workDir, 'pdf');
-  if (ext === 'docx') return generateDocxPreview(inputPath, workDir);
-  if (ext === 'doc') return generateLegacyDocPreview(inputPath, workDir);
-  if (ext === 'xlsx') return generateWorkbookPreview(inputPath, workDir);
+  if (OFFICE_EXTS.has(ext)) return generateOfficePdfPreview(config, inputPath, documentId, workDir, ext);
 
   const pdfPath = await convertToPdf(config, inputPath, documentId);
   const kind: PreviewKind = ext === 'ppt' || ext === 'pptx' ? 'pptx-pdf' : 'office-pdf';
   return generatePdfPreview(pdfPath, workDir, kind);
+}
+
+async function generateOfficePdfPreview(
+  config: DaemonConfig,
+  inputPath: string,
+  documentId: string,
+  workDir: string,
+  ext: string
+): Promise<GeneratedPreview> {
+  try {
+    const [pdfPath, extractedText] = await Promise.all([
+      convertToPdf(config, inputPath, documentId),
+      extractOfficeText(inputPath, ext)
+    ]);
+    const kind: PreviewKind = ext === 'ppt' || ext === 'pptx' ? 'pptx-pdf' : 'office-pdf';
+    const preview = await generatePdfPreview(pdfPath, workDir, kind);
+    const textSummary = extractedText || await extractPdfText(pdfPath);
+    return { ...preview, textSummary };
+  } catch (error) {
+    if (config.allowLowFidelityOfficeFallback) {
+      return generateLowFidelityOfficeFallback(inputPath, workDir, ext);
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`office_pdf_preview_failed:${reason}`);
+  }
+}
+
+async function generateLowFidelityOfficeFallback(inputPath: string, workDir: string, ext: string): Promise<GeneratedPreview> {
+  if (ext === 'docx') return generateDocxPreview(inputPath, workDir);
+  if (ext === 'doc') return generateLegacyDocPreview(inputPath, workDir);
+  if (ext === 'xlsx') return generateWorkbookPreview(inputPath, workDir);
+  throw new Error('office_pdf_converter_missing');
 }
 
 async function generatePdfPreview(pdfPath: string, workDir: string, kind: PreviewKind): Promise<GeneratedPreview> {
@@ -213,6 +249,71 @@ async function generateWorkbookPreview(inputPath: string, workDir: string): Prom
     blurUpBase64: await blurDataUrl(thumbPath),
     textSummary
   };
+}
+
+async function extractOfficeText(inputPath: string, ext: string): Promise<string> {
+  try {
+    if (ext === 'docx') {
+      const result = await mammoth.extractRawText({ path: inputPath });
+      return normalizeText(result.value);
+    }
+    if (ext === 'doc') {
+      const extractor = new WordExtractor();
+      const document = await extractor.extract(inputPath);
+      return normalizeText([
+        document.getBody(),
+        document.getHeaders({ includeFooters: false }),
+        document.getFooters(),
+        document.getTextboxes()
+      ].filter(Boolean).join('\n\n'));
+    }
+    if (ext === 'xlsx') {
+      const worksheets = (await readXlsxFile(inputPath)).slice(0, MAX_SHEETS);
+      const parts: string[] = [];
+      for (const worksheet of worksheets) {
+        parts.push(worksheet.sheet);
+        parts.push(
+          ...worksheet.data
+            .slice(0, 80)
+            .flat()
+            .filter((value) => value !== null && value !== undefined && value !== '')
+            .map(formatCell)
+        );
+      }
+      return normalizeText(parts.join('\n'));
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+async function extractPdfText(pdfPath: string): Promise<string> {
+  try {
+    const bytes = new Uint8Array(await readFile(pdfPath));
+    const pdf = await pdfjs.getDocument({ data: bytes, disableWorker: true }).promise;
+    const parts: string[] = [];
+    const maxPages = Math.min(pdf.numPages, 30);
+    for (let index = 1; index <= maxPages; index += 1) {
+      const page = await pdf.getPage(index);
+      if (!hasPdfTextContent(page)) {
+        page.cleanup?.();
+        continue;
+      }
+      const text = await page.getTextContent();
+      parts.push(...text.items.map((item) => item.str || '').filter(Boolean));
+      page.cleanup?.();
+      if (parts.join(' ').length >= MAX_TEXT_SUMMARY) break;
+    }
+    await pdf.destroy?.();
+    return normalizeText(parts.join(' '));
+  } catch {
+    return '';
+  }
+}
+
+function hasPdfTextContent(page: object): page is PdfTextPage {
+  return typeof (page as { getTextContent?: unknown }).getTextContent === 'function';
 }
 
 async function renderPdfThumb(pdfPath: string, thumbPath: string): Promise<PdfInfo> {
