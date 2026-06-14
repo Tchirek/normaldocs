@@ -32,7 +32,7 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
     setPrinting(true);
     try {
       await onPrint(item.id);
-    } finally {
+    } catch {
       setPrinting(false);
     }
   };
@@ -105,7 +105,7 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
         )}
       </div>
 
-      <div className="document-card-actions">
+      <div className={`document-card-actions ${printing ? 'is-busy' : ''}`}>
         {item.status === 'failed' && (
           <button className="document-card-action" type="button" onClick={() => onRetry(item.id)} aria-label="Retry processing">
             <RotateCcw size={15} strokeWidth={2.2} />

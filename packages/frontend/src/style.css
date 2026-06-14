@@ -496,7 +496,8 @@ img {
   transition: opacity 160ms ease, transform 160ms ease;
 }
 
-.photo-item:hover .document-card-actions {
+.photo-item:hover .document-card-actions,
+.document-card-actions.is-busy {
   opacity: 1;
   transform: translateY(0);
 }
@@ -1103,8 +1104,20 @@ img {
   background: rgba(14, 14, 14, 0.96);
   box-shadow: -18px 0 50px rgba(0, 0, 0, 0.28);
   transform: translateX(0);
+  opacity: 1;
+  contain: layout paint style;
+  will-change: transform, opacity;
   backdrop-filter: blur(16px) saturate(140%);
   -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+
+.lightbox-comments.is-open {
+  animation: comments-panel-enter-x 230ms cubic-bezier(0.22, 0.72, 0, 1) both;
+}
+
+.lightbox-comments.is-closing {
+  pointer-events: none;
+  animation: comments-panel-exit-x 170ms cubic-bezier(0.4, 0, 1, 1) both;
 }
 
 .comments-frame {
@@ -1112,6 +1125,82 @@ img {
   width: 100%;
   height: 100%;
   border: 0;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.lightbox-comments.is-ready .comments-frame {
+  opacity: 1;
+}
+
+.comments-frame-skeleton {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 26px 18px;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 150ms ease;
+}
+
+.lightbox-comments.is-ready .comments-frame-skeleton {
+  opacity: 0;
+}
+
+.comments-skeleton-line,
+.comments-skeleton-card {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.comments-skeleton-line {
+  width: 46%;
+  height: 12px;
+}
+
+.comments-skeleton-line.strong {
+  width: 30%;
+  height: 14px;
+  margin-bottom: 6px;
+}
+
+.comments-skeleton-card {
+  height: 76px;
+  border-radius: 16px;
+}
+
+.comments-skeleton-card.short {
+  width: 88%;
+  height: 64px;
+}
+
+.comments-skeleton-line::after,
+.comments-skeleton-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08), transparent);
+  animation: comments-skeleton-glide 1.15s ease-in-out infinite;
+}
+
+@keyframes comments-skeleton-glide {
+  to { transform: translateX(100%); }
+}
+
+@keyframes comments-panel-enter-x {
+  from { opacity: 0; transform: translate3d(28px, 0, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes comments-panel-exit-x {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(18px, 0, 0) scale(0.99); }
 }
 
 .empty-state {
@@ -1318,6 +1407,14 @@ img {
     box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.34);
   }
 
+  .lightbox-comments.is-open {
+    animation-name: comments-panel-enter-y;
+  }
+
+  .lightbox-comments.is-closing {
+    animation-name: comments-panel-exit-y;
+  }
+
   .lightbox-meta {
     right: 14px;
     bottom: max(18px, env(safe-area-inset-bottom));
@@ -1352,4 +1449,14 @@ img {
     padding: 30px 24px;
     font-size: 14px;
   }
+}
+
+@keyframes comments-panel-enter-y {
+  from { opacity: 0; transform: translate3d(0, 26px, 0) scale(0.99); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes comments-panel-exit-y {
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(0, 20px, 0) scale(0.992); }
 }

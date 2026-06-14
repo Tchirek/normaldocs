@@ -48,7 +48,7 @@ export function SelectionBar({ visible, count, total, deleteDisabled = false, pr
     setPrinting(true);
     try {
       await onPrint();
-    } finally {
+    } catch {
       setPrinting(false);
     }
   };

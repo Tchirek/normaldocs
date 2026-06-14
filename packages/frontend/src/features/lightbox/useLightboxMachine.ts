@@ -20,6 +20,7 @@ const initialState: LightboxModel = { phase: 'closed', item: null, sourceRect: n
 function reducer(state: LightboxModel, event: Event): LightboxModel {
   switch (event.type) {
     case 'OPEN':
+      if (state.phase !== 'closed') return state;
       return { phase: 'opening', item: event.item, sourceRect: event.sourceRect, sourceRadius: event.sourceRadius };
     case 'OPENED':
       return { ...state, phase: state.item ? 'open' : 'closed' };

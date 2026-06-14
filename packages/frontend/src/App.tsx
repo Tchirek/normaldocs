@@ -47,6 +47,7 @@ export function App() {
   const selectAllSnapshotRef = useRef<Set<string> | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lightboxItemIdRef = useRef<string | null>(null);
+  const lightboxPhaseRef = useRef(lightbox.phase);
 
   const selectedCount = allServerSelected ? Math.max(totalCount, selected.size) : selected.size;
   const selectedItems = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected]);
@@ -111,6 +112,10 @@ export function App() {
     lightboxItemIdRef.current = lightbox.item?.id || null;
   }, [lightbox.item?.id]);
 
+  useEffect(() => {
+    lightboxPhaseRef.current = lightbox.phase;
+  }, [lightbox.phase]);
+
   const loadPage = useCallback(async (reset = false) => {
     if (loadingRef.current) return;
     loadingRef.current = true;
@@ -174,6 +179,15 @@ export function App() {
     }
   }, []);
 
+  const openDocument = useCallback((document: DocumentItem, source: HTMLElement) => {
+    if (lightboxPhaseRef.current !== 'closed') return;
+    lightboxPhaseRef.current = 'opening';
+    const sourceRect = source.getBoundingClientRect();
+    const radius = Number.parseFloat(getComputedStyle(source).borderRadius || '0');
+    dispatchLightbox({ type: 'OPEN', item: document, sourceRect, sourceRadius: radius });
+    void reportView(document);
+  }, [reportView]);
+
   const toggleSelection = (id: string) => {
     const entry = selectionEntry ?? 'checkbox';
     if (!selectionMode) {
@@ -219,6 +233,7 @@ export function App() {
       await openPrintHandoff(id);
     } catch (error) {
       showToast(printErrorText(error));
+      throw error;
     }
   }, [showToast]);
 
@@ -356,12 +371,7 @@ export function App() {
                     item={item}
                     selected={selected.has(item.id)}
                     selectionMode={selectionMode}
-                    onOpen={(document, source) => {
-                      const sourceRect = source.getBoundingClientRect();
-                      const radius = Number.parseFloat(getComputedStyle(source).borderRadius || '0');
-                      dispatchLightbox({ type: 'OPEN', item: document, sourceRect, sourceRadius: radius });
-                      void reportView(document);
-                    }}
+                    onOpen={openDocument}
                     onToggleSelect={toggleSelection}
                     onRetry={(id) => retryDocument(id).then(() => loadPage(true))}
                     onPrint={printDocument}
