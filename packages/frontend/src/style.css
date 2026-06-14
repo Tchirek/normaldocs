@@ -1420,6 +1420,13 @@ img {
     transform: none;
   }
 
+  .photo-engagement-counts {
+    top: 8px;
+    right: 8px;
+    bottom: auto;
+    left: auto;
+  }
+
   .document-card-actions {
     display: none;
   }
