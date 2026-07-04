@@ -140,8 +140,7 @@ commentsRoute.post('/', async (c) => {
   rootId ||= id;
   const now = Date.now();
   // Opt-in only; the stored value is a whitelisted label, never the raw UA.
-  const osLabel =
-    booleanField(body, 'discloseOs') === true ? osFromUserAgent(c.req.header('User-Agent') || '') : null;
+  const osLabel = body.discloseOs === true ? osFromUserAgent(c.req.header('User-Agent') || '') : null;
   await c.env.DB.prepare(
     `INSERT INTO document_comments(
        id, document_id, root_id, parent_id, nickname, content, html,
