@@ -84,6 +84,13 @@ CREATE TABLE IF NOT EXISTS document_comments (
   nickname TEXT NOT NULL,
   content TEXT NOT NULL,
   html TEXT NOT NULL,
+  -- Central-account snapshot (api.pics.tchirek.top); NULL = anonymous comment.
+  user_id TEXT,
+  author_display TEXT,
+  author_badge TEXT,
+  author_avatar TEXT,
+  edit_count INTEGER NOT NULL DEFAULT 0,
+  os_label TEXT,
   created_at INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'visible'
 );
