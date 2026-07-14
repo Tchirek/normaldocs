@@ -1,4 +1,4 @@
-import { Download, LoaderCircle, Printer, Trash2, X } from 'lucide-react';
+import { Download, LoaderCircle, Printer, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 interface Props {
@@ -89,16 +89,6 @@ export function SelectionBar({
         </button>
         <button className="selection-action" type="button" onClick={onDownload} disabled={count === 0} aria-label="Download selected">
           <Download size={17} strokeWidth={2.1} />
-        </button>
-        <button
-          className="selection-action selection-delete-action"
-          type="button"
-          onClick={onDelete}
-          disabled={deleteDisabled || count === 0}
-          aria-label="Delete selected"
-          title="Delete selected"
-        >
-          <Trash2 size={17} strokeWidth={2.1} />
         </button>
         <button
           className="selection-action selection-close-action"

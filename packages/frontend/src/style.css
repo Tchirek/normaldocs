@@ -682,15 +682,6 @@ img {
   -webkit-touch-callout: none;
 }
 
-.selection-delete-action:not(:disabled) {
-  color: #ff8178;
-}
-
-.selection-delete-action:not(:disabled):hover {
-  background: rgba(255, 69, 58, 0.2);
-  color: #ff9a92;
-}
-
 #lightbox {
   position: fixed;
   inset: 0;
