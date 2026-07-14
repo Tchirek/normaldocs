@@ -883,6 +883,17 @@ img {
   contain: paint;
 }
 
+.pdf-preview-shell {
+  position: relative;
+}
+
+.pdf-preview-shell.is-loading .pdf-preview-pages {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .pdf-preview-page {
   display: block;
   width: 100%;
@@ -895,31 +906,6 @@ img {
 
 .pdf-paper.is-rendered .pdf-preview-page {
   opacity: 1;
-}
-
-.pdf-page-loading {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background:
-    linear-gradient(#d8d8d8 0 0) 11% 12% / 42% 14px no-repeat,
-    linear-gradient(#e2e2e2 0 0) 11% 20% / 72% 10px no-repeat,
-    linear-gradient(#e2e2e2 0 0) 11% 26% / 64% 10px no-repeat,
-    #fff;
-  animation: none;
-  transition: none;
-  pointer-events: none;
-}
-
-.pdf-paper.is-rendered .pdf-page-loading {
-  opacity: 0;
-  visibility: hidden;
-}
-
-.lightbox-slide-prev .pdf-page-loading,
-.lightbox-slide-next .pdf-page-loading {
-  animation: none;
-  background: #fff;
 }
 
 .lightbox-slide-prev .pdf-preview-page,
@@ -1036,13 +1022,6 @@ img {
   z-index: 1;
   background: #f1eee5;
   font-weight: 700;
-}
-
-.sheet-loading {
-  display: grid;
-  min-height: 240px;
-  place-items: center;
-  color: #777;
 }
 
 .paper-skeleton {

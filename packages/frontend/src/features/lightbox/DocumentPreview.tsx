@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { absoluteApiUrl } from '../../lib/api';
 import type { DocumentItem, PaperInfo, PreviewManifest, PreviewManifestPage } from '../../types/document';
 
@@ -170,6 +170,7 @@ function PdfPreview({
   const [pageCount, setPageCount] = useState(() => pdfPageCountCache.get(url) ?? 0);
   const [error, setError] = useState<string | null>(null);
   const [pdfDocument, setPdfDocument] = useState<PdfDocument | null>(null);
+  const [firstPageReady, setFirstPageReady] = useState(false);
   const [stagedPageCount, setStagedPageCount] = useState(0);
   const documentUrlRef = useRef<string | null>(null);
   const stagedPageCountRef = useRef(0);
@@ -182,7 +183,10 @@ function PdfPreview({
     const urlChanged = documentUrlRef.current !== url;
     documentUrlRef.current = url;
     setError(null);
-    if (urlChanged) setPdfDocument(null);
+    if (urlChanged) {
+      setPdfDocument(null);
+      setFirstPageReady(false);
+    }
     const cachedPageCount = pdfPageCountCache.get(url) ?? 0;
     setPageCount((current) => current === cachedPageCount ? current : cachedPageCount);
     const load = () => {
@@ -215,6 +219,7 @@ function PdfPreview({
 
   const knownPageCount = Math.max(pageCount, pages.length);
   const pagesByIndex = useMemo(() => new Map(pages.map((page) => [page.index, page])), [pages]);
+  const revealPages = useCallback(() => setFirstPageReady(true), []);
 
   useEffect(() => {
     if (!knownPageCount) {
@@ -247,16 +252,18 @@ function PdfPreview({
   }, [active, knownPageCount, stagedPageCount]);
 
   if (error) return <ReaderSkeleton paper={paper} label={`PDF preview failed: ${error}`} />;
-  if (!knownPageCount) return <ReaderSkeleton paper={paper} label="Loading PDF pages" />;
   const visiblePageCount = active ? Math.min(knownPageCount, Math.max(1, stagedPageCount)) : Math.min(knownPageCount, 1);
 
   return (
-    <div className="preview-reveal">
-      {Array.from({ length: visiblePageCount }, (_, index) => {
-        const page = pagesByIndex.get(index + 1);
-        return <PdfPage key={index + 1} pdf={pdfDocument} pageNumber={index + 1} pageInfo={page} paper={paper} enter={active && index > 0} />;
-      })}
-      {active && visiblePageCount < knownPageCount && <div ref={loadMoreRef} className="pdf-load-sentinel" aria-hidden="true" />}
+    <div className={`pdf-preview-shell preview-reveal ${firstPageReady ? 'is-ready' : 'is-loading'}`}>
+      {!firstPageReady && <ReaderSkeleton paper={paper} label="Loading document preview" />}
+      <div className="pdf-preview-pages" aria-hidden={!firstPageReady}>
+        {Array.from({ length: visiblePageCount }, (_, index) => {
+          const page = pagesByIndex.get(index + 1);
+          return <PdfPage key={index + 1} pdf={pdfDocument} pageNumber={index + 1} pageInfo={page} paper={paper} enter={active && index > 0} onRendered={index === 0 ? revealPages : undefined} />;
+        })}
+        {active && visiblePageCount < knownPageCount && <div ref={loadMoreRef} className="pdf-load-sentinel" aria-hidden="true" />}
+      </div>
     </div>
   );
 }
@@ -266,13 +273,15 @@ function PdfPage({
   pageNumber,
   pageInfo,
   paper,
-  enter
+  enter,
+  onRendered
 }: {
   pdf: PdfDocument | null;
   pageNumber: number;
   pageInfo?: PreviewManifestPage;
   paper: PaperInfo;
   enter: boolean;
+  onRendered?: () => void;
 }) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -356,6 +365,7 @@ function PdfPage({
           if (!disposed && ticket === renderTicket) {
             renderedRef.current = true;
             setRendered(true);
+            onRendered?.();
           }
         } finally {
           if (renderTaskRef.current === task) renderTaskRef.current = null;
@@ -380,7 +390,7 @@ function PdfPage({
       renderTaskRef.current?.cancel();
       renderTaskRef.current = null;
     };
-  }, [pageNumber, pdf, shouldRender]);
+  }, [onRendered, pageNumber, pdf, shouldRender]);
 
   const enterIndex = Math.min(Math.max(pageNumber - 2, 0), 8);
   const pageStyle = {
@@ -390,7 +400,6 @@ function PdfPage({
 
   return (
     <section ref={sectionRef} className={`paper-page pdf-paper ${rendered ? 'is-rendered' : 'is-rendering'} ${enter ? 'page-enter' : ''}`} style={pageStyle}>
-      {!rendered && <div className="pdf-page-loading" aria-hidden="true" />}
       <canvas ref={canvasRef} className="pdf-preview-page" aria-label={`Page ${pageNumber}`} />
     </section>
   );
@@ -433,6 +442,8 @@ function SheetPreview({ item, manifest }: { item: DocumentItem; manifest: Previe
     ? { widthMm: 297, heightMm: 210, orientation: 'landscape' }
     : A4_PAPER;
 
+  if (!sheet) return <ReaderSkeleton paper={paper} label="Loading document preview" />;
+
   return (
     <div className="sheet-preview preview-reveal">
       {sheets.length > 1 && (
@@ -446,21 +457,17 @@ function SheetPreview({ item, manifest }: { item: DocumentItem; manifest: Previe
       )}
       <section className="paper-page sheet-paper" style={paperStyle(paper)}>
         <div className="sheet-table-wrap">
-          {sheet ? (
-            <table className="sheet-table">
-              <tbody>
-                {sheet.rows.map((row, rowIndex) => (
-                  <tr key={rowIndex}>
-                    {row.map((cell, colIndex) => (
-                      <td key={colIndex}>{cell}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <div className="sheet-loading">Loading sheet...</div>
-          )}
+          <table className="sheet-table">
+            <tbody>
+              {sheet.rows.map((row, rowIndex) => (
+                <tr key={rowIndex}>
+                  {row.map((cell, colIndex) => (
+                    <td key={colIndex}>{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
     </div>
