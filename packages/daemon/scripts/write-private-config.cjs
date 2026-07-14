@@ -37,4 +37,4 @@ const config = {
 const outDir = path.join(packageRoot, 'private');
 mkdirSync(outDir, { recursive: true });
 writeFileSync(path.join(outDir, 'normaldocs-daemon.config.json'), `${JSON.stringify(config, null, 2)}\n`, 'utf8');
-console.log('Wrote private daemon package config with secrets redacted from output.');
+console.log('Wrote private daemon package config; secret values were not printed.');

@@ -22,6 +22,11 @@ packages/daemon/vendor/libreoffice/win/**
 !packages/daemon/vendor/libreoffice/win/.gitkeep
 *.exe
 NUL
-DEVELOPER-HANDOFF*.md
-*review*.txt
-*漏洞*.md
+*.md
+*.mdx
+*.txt
+!/README.md
+!/CONTRIBUTING.md
+!/SECURITY.md
+!/docs/ARCHITECTURE.md
+!/packages/daemon/vendor/libreoffice/README.md

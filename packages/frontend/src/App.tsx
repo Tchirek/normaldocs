@@ -150,7 +150,7 @@ export function App() {
       setCursor(page.nextCursor);
     } catch (error) {
       if (controller.signal.aborted) return;
-      showToast(error instanceof Error ? error.message : '文档列表加载失败。');
+      showToast(error instanceof Error ? error.message : 'Document list failed to load.');
     } finally {
       if (listRequestRef.current?.controller === controller) {
         listRequestRef.current = null;

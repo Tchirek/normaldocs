@@ -631,7 +631,7 @@ export function Lightbox({
       onPatched({ ...item, likedByMe: result.likedByMe, likeCount: result.likeCount });
     } catch {
       onPatched({ ...item, ...previous });
-      onNotice?.('喜欢状态更新失败，请稍后再试。');
+      onNotice?.('Unable to update like. Please try again.');
     } finally {
       setLikePending(false);
     }

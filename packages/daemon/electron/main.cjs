@@ -537,19 +537,26 @@ function pageHtml() {
     const checks = document.getElementById('checks');
 
     function checkCard(tone, title, detail) {
-      return '<div class="check ' + tone + '"><strong>' + title + '</strong><span>' + detail + '</span></div>';
+      const card = document.createElement('div');
+      card.className = 'check ' + tone;
+      const heading = document.createElement('strong');
+      heading.textContent = title;
+      const description = document.createElement('span');
+      description.textContent = detail;
+      card.append(heading, description);
+      return card;
     }
 
     function renderChecks(diag) {
       const libreOk = !String(diag.libreOfficeBin).includes('not found');
-      checks.innerHTML = [
+      checks.replaceChildren(
         checkCard(diag.hasDaemonSecret ? 'good' : 'bad', diag.hasDaemonSecret ? 'Daemon secret ready' : 'Daemon secret missing', 'NORMALDOCS_DAEMON_SECRET'),
         checkCard('good', 'Worker', diag.workerOrigin),
         checkCard(diag.builtCoreExists ? 'good' : 'warn', diag.builtCoreExists ? 'Built core ready' : 'Dev core mode', diag.builtCoreExists ? 'dist/index.js' : 'npm run dev:core'),
         checkCard('good', 'PDF/DOCX/XLSX preview', 'Built-in PDF.js, mammoth and workbook parser'),
         checkCard(libreOk ? 'good' : 'warn', 'Office fallback', diag.libreOfficeBin),
         checkCard('good', 'Data folder', diag.dataDir)
-      ].join('');
+      );
     }
 
     function renderStatus(status) {

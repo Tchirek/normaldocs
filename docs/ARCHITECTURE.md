@@ -41,10 +41,10 @@ removes metadata. R2 cleanup runs asynchronously and is retried by scheduled
 maintenance. A transient R2 error can therefore leave only a recoverable orphan,
 never a visible database row whose source file was already destroyed.
 
-Migrations are additive so an archived Worker version remains deployable during
-the production rollback window. Legacy tables may remain physically present
-until that window is intentionally closed, but current code does not read or
-write them.
+Migration `0004` predates the rollback discipline and removed the obsolete
+`editor_sessions` table. Migrations from `0008` onward are additive so an
+archived Worker version remains deployable during the production rollback
+window.
 
 ## Secrets
 

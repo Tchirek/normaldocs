@@ -7,7 +7,22 @@ const root = process.cwd();
 const execFileAsync = promisify(execFile);
 const skipNames = new Set(['node_modules', 'dist', 'release', 'target', '.wrangler', '.git']);
 const denyNames = new Set(['.env', '.dev.vars']);
-const denyPatterns = [/DEVELOPER-HANDOFF/i, /(^|[\\/])(leak|review|.*review.*\.txt|.*review.*\.md)([\\/]|$)/i, /\.exe$/i, /(^|[\\/])NUL$/i];
+const publicMarkdown = new Set([
+  'CONTRIBUTING.md',
+  'README.md',
+  'SECURITY.md',
+  'docs/ARCHITECTURE.md',
+  'packages/daemon/vendor/libreoffice/README.md'
+]);
+const denyPatterns = [
+  /DEVELOPER-HANDOFF/i,
+  /(^|[\\/])(leak|review|.*review.*\.txt|.*review.*\.md)([\\/]|$)/i,
+  /(^|[\\/])packages[\\/]daemon[\\/]private([\\/]|$)/i,
+  /(^|[\\/])normaldocs-daemon\.config\.json$/i,
+  /wrangler\.production\.toml$/i,
+  /\.exe$/i,
+  /(^|[\\/])NUL$/i
+];
 const secretPatterns = [
   /sk-[A-Za-z0-9_-]{20,}/,
   /ghp_[A-Za-z0-9_]{20,}/,
@@ -31,6 +46,14 @@ function inspectText(rel, text) {
 
 const findings = [];
 
+function inspectPath(rel) {
+  const normalized = rel.replaceAll('\\', '/');
+  if (/\.mdx?$/i.test(normalized) && !publicMarkdown.has(normalized)) {
+    findings.push(`unapproved markdown: ${rel}`);
+  }
+  if (/\.txt$/i.test(normalized)) findings.push(`unapproved text file: ${rel}`);
+}
+
 async function trackedFiles() {
   try {
     const { stdout } = await execFileAsync('git', ['ls-files'], { cwd: root });
@@ -49,6 +72,7 @@ async function walk(dir) {
       findings.push(`denylisted path: ${rel}`);
       continue;
     }
+    inspectPath(rel);
     if (entry.isDirectory()) {
       await walk(full);
       continue;
@@ -71,6 +95,7 @@ if (tracked) {
       findings.push(`denylisted path: ${rel}`);
       continue;
     }
+    inspectPath(rel);
     const info = await stat(full).catch(() => null);
     if (!info || info.size > 1024 * 1024 || entry.name === '.env.example') continue;
     const text = await readFile(full, 'utf8').catch(() => '');
