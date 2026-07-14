@@ -1,33 +1,26 @@
 # Contributing to NormalDocs
 
-Thanks for taking a look. Issues and pull requests are welcome.
-
-## Layout
-
-```text
-packages/frontend  React + Vite document gallery and viewer
-packages/worker    Hono Cloudflare Worker (D1, R2, KV, accounts)
-packages/daemon    local document conversion / preview daemon
-schema.sql         D1 schema
-```
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the pieces fit together.
+Issues and pull requests are welcome.
 
 ## Local checks
 
-Run the same checks CI runs before opening a pull request:
+Run the same checks as CI:
 
 ```bash
 npm ci
-npm run build:worker      # tsc --noEmit on the Worker
-npm run build:frontend    # tsc --noEmit && vite build
+npm run build:all
+npm --workspace packages/worker test
+npm run audit:hardening
+npm run audit:public-export
+npm audit --audit-level=high
 ```
 
 ## Conventions
 
-- Never commit a real `.dev.vars` or `.env`; update the matching `*.example`
-  file when you add a configuration key.
-- Keep secrets out of `wrangler.toml` — use `wrangler secret put` / `.dev.vars`.
-- Use placeholder domains (`docs.example.com`) in committed config.
+- Never commit `.env`, `.dev.vars`, production Wrangler configuration, private
+  daemon configuration, local data, vendor binaries, or release artifacts.
+- Keep tracked domains and Cloudflare identifiers as example values.
+- Prefer platform primitives and existing dependencies over new wrappers.
+- Preserve rollback compatibility when changing D1 schema.
 
-See [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SECURITY.md](SECURITY.md).

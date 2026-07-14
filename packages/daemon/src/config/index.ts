@@ -10,7 +10,6 @@ export interface DaemonConfig {
   deviceId: string;
   dataDir: string;
   libreOfficeBin: string;
-  localPort: number;
   allowLowFidelityOfficeFallback: boolean;
 }
 
@@ -29,7 +28,6 @@ function aliasEnv(name: string): string {
     NORMALDOCS_DAEMON_SECRET: ['DAEMON_SECRET'],
     NORMALDOCS_WORKER_ORIGIN: ['WORKER_ORIGIN'],
     NORMALDOCS_DATA_DIR: ['DATA_DIR'],
-    NORMALDOCS_LOCAL_PORT: ['LOCAL_PORT'],
     NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID'],
     NORMALDOCS_RESOURCES_PATH: ['RESOURCES_PATH']
   };
@@ -47,7 +45,6 @@ function configValue(name: string): string {
     NORMALDOCS_DAEMON_SECRET: ['NORMALDOCS_DAEMON_SECRET', 'DAEMON_SECRET', 'daemonSecret', 'daemon_secret'],
     NORMALDOCS_WORKER_ORIGIN: ['NORMALDOCS_WORKER_ORIGIN', 'WORKER_ORIGIN', 'workerOrigin', 'worker_origin'],
     NORMALDOCS_DATA_DIR: ['NORMALDOCS_DATA_DIR', 'DATA_DIR', 'dataDir', 'data_dir'],
-    NORMALDOCS_LOCAL_PORT: ['NORMALDOCS_LOCAL_PORT', 'LOCAL_PORT', 'localPort', 'local_port'],
     NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DEVICE_ID', 'NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID', 'deviceId', 'device_id'],
     LIBREOFFICE_BIN: ['LIBREOFFICE_BIN', 'libreOfficeBin', 'libreoffice_bin'],
     NORMALDOCS_RESOURCES_PATH: ['NORMALDOCS_RESOURCES_PATH', 'resourcesPath', 'resources_path'],
@@ -201,7 +198,6 @@ export async function loadConfig(): Promise<DaemonConfig> {
     deviceId: await resolveDeviceId(dataDir),
     dataDir,
     libreOfficeBin,
-    localPort: Number(process.env.NORMALDOCS_LOCAL_PORT || configValue('NORMALDOCS_LOCAL_PORT') || 8792),
-    allowLowFidelityOfficeFallback: optionalEnv('NORMALDOCS_ALLOW_LOW_FIDELITY_OFFICE_FALLBACK', 'false').toLowerCase() === 'true'
+    allowLowFidelityOfficeFallback: optionalEnv('NORMALDOCS_ALLOW_LOW_FIDELITY_OFFICE_FALLBACK', 'true').toLowerCase() === 'true'
   };
 }

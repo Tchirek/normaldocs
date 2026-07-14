@@ -81,42 +81,46 @@ export async function getDocument(env: Env, id: string): Promise<DocumentRow | n
 }
 
 export async function serializeDocument(env: Env, row: DocumentRow, viewerId?: string | null) {
-  const likeInfo = await documentLikeInfo(env, [row.id], viewerId);
-  const like = likeInfo.get(row.id) || { count: 0, likedByMe: false };
-  const viewInfo = await documentViewInfo(env, [row.id]);
-  return {
-    id: row.id,
-    filename: row.filename,
-    mimeType: row.mime_type,
-    sizeBytes: row.size_bytes,
-    status: row.status,
-    aspectRatio: row.aspect_ratio,
-    pageCount: row.page_count,
-    previewKind: row.preview_kind,
-    previewCount: row.preview_count ?? row.page_count,
-    previewManifestUrl: row.preview_manifest_key ? `/api/preview/${row.id}/manifest` : null,
-    previewHtmlUrl: row.preview_kind === 'docx-html' ? `/api/preview/${row.id}/html` : null,
-    previewPdfUrl: row.r2_key_pdf
-      ? `/api/preview/${row.id}/pdf`
-      : row.preview_kind === 'pdf'
-        ? `/api/download/${row.id}`
-        : null,
-    blurUpBase64: row.blur_up_base64,
-    thumbUrl: row.r2_key_thumb ? `/api/preview/${row.id}/thumb` : null,
-    webPages: row.r2_key_web_prefix && row.page_count
-      ? Array.from({ length: row.page_count }, (_, index) => `/api/preview/${row.id}/page/${index + 1}`)
-      : [],
-    downloadUrl: `/api/download/${row.id}`,
-    tags: parseTags(row.tags),
-    folderId: row.folder_id,
-    commentCount: row.comment_count || 0,
-    likeCount: like.count,
-    likedByMe: like.likedByMe,
-    viewCount: viewInfo.get(row.id) || 0,
-    uploadedAt: row.uploaded_at,
-    processedAt: row.processed_at,
-    errorMessage: row.error_message
-  };
+  return (await serializeDocumentRows(env, [row], viewerId))[0];
+}
+
+export async function serializeDocumentRows(env: Env, rows: DocumentRow[], viewerId?: string | null) {
+  const likeInfo = await documentLikeInfo(env, rows.map((row) => row.id), viewerId);
+  const viewInfo = await documentViewInfo(env, rows.map((row) => row.id));
+  return rows.map((row) => {
+    const like = likeInfo.get(row.id) || { count: 0, likedByMe: false };
+    const version = row.processed_at ? `?v=${row.processed_at}` : '';
+    return {
+      id: row.id,
+      filename: row.filename,
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes,
+      status: row.status,
+      aspectRatio: row.aspect_ratio,
+      pageCount: row.page_count,
+      previewKind: row.preview_kind,
+      previewCount: row.preview_count ?? row.page_count,
+      previewManifestUrl: row.preview_manifest_key ? `/api/preview/${row.id}/manifest${version}` : null,
+      previewHtmlUrl: row.preview_kind === 'docx-html' ? `/api/preview/${row.id}/html${version}` : null,
+      previewPdfUrl: row.r2_key_pdf
+        ? `/api/preview/${row.id}/pdf${version}`
+        : row.preview_kind === 'pdf'
+          ? `/api/download/${row.id}`
+          : null,
+      blurUpBase64: row.blur_up_base64,
+      thumbUrl: row.r2_key_thumb ? `/api/preview/${row.id}/thumb${version}` : null,
+      downloadUrl: `/api/download/${row.id}`,
+      tags: parseTags(row.tags),
+      folderId: row.folder_id,
+      commentCount: row.comment_count || 0,
+      likeCount: like.count,
+      likedByMe: like.likedByMe,
+      viewCount: viewInfo.get(row.id) || 0,
+      uploadedAt: row.uploaded_at,
+      processedAt: row.processed_at,
+      errorMessage: row.error_message
+    };
+  });
 }
 
 export async function documentViewInfo(env: Env, ids: string[]): Promise<Map<string, number>> {
@@ -125,7 +129,8 @@ export async function documentViewInfo(env: Env, ids: string[]): Promise<Map<str
   if (unique.length === 0) return map;
   const placeholders = unique.map(() => '?').join(',');
   const counts = await env.DB.prepare(
-    `SELECT document_id, count FROM document_view_counts WHERE document_id IN (${placeholders})`
+    `SELECT document_id, COUNT(*) AS count
+     FROM document_views WHERE document_id IN (${placeholders}) GROUP BY document_id`
   ).bind(...unique).all<{ document_id: string; count: number }>();
   for (const row of counts.results || []) map.set(row.document_id, Number(row.count || 0));
   return map;
@@ -137,14 +142,9 @@ export async function documentLikeInfo(env: Env, ids: string[], viewerId?: strin
   if (unique.length === 0) return map;
   const placeholders = unique.map(() => '?').join(',');
   const counts = await env.DB.prepare(
-    `SELECT document_id, SUM(count) AS count
-     FROM (
-       SELECT document_id, COUNT(*) AS count FROM document_likes WHERE document_id IN (${placeholders}) GROUP BY document_id
-       UNION ALL
-       SELECT document_id, count FROM document_like_counts WHERE document_id IN (${placeholders})
-     )
-     GROUP BY document_id`
-  ).bind(...unique, ...unique).all<{ document_id: string; count: number }>();
+    `SELECT document_id, COUNT(*) AS count
+     FROM document_likes WHERE document_id IN (${placeholders}) GROUP BY document_id`
+  ).bind(...unique).all<{ document_id: string; count: number }>();
   for (const row of counts.results || []) {
     const current = map.get(row.document_id);
     if (current) current.count = Number(row.count || 0);

@@ -17,6 +17,7 @@ export function CommentsFrame({ documentId, visible, onClose }: { documentId: st
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.origin !== COMMENTS_ORIGIN) return;
+      if (event.source !== frameRef.current?.contentWindow) return;
       if (!event.data || typeof event.data !== 'object') return;
       const type = (event.data as { type?: unknown }).type;
       if (type === 'comment-ui:ready') setFrameReady(true);
@@ -57,7 +58,12 @@ export function CommentsFrame({ documentId, visible, onClose }: { documentId: st
         src={url}
         allow="clipboard-write"
         loading="eager"
-        onLoad={() => window.setTimeout(() => setFrameReady(true), 180)}
+        onLoad={() => {
+          frameRef.current?.contentWindow?.postMessage(
+            { type: 'normalpics:context', imageId: documentId, documentId, viewerId: getViewerId() },
+            COMMENTS_ORIGIN
+          );
+        }}
       />
     </aside>
   );

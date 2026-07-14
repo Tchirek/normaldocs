@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { absoluteApiUrl } from '../../lib/api';
 import type { DocumentItem, PaperInfo, PreviewManifest, PreviewManifestPage } from '../../types/document';
 
@@ -6,7 +6,7 @@ interface PdfDocument {
   numPages: number;
   getPage(pageNumber: number): Promise<{
     getViewport(options: { scale: number }): { width: number; height: number };
-    render(options: Record<string, unknown>): { promise: Promise<void> };
+    render(options: Record<string, unknown>): { promise: Promise<void>; cancel: () => void };
     cleanup?: () => void;
   }>;
   destroy?: () => Promise<void>;
@@ -25,12 +25,17 @@ const htmlCache = new Map<string, string>();
 const htmlInflight = new Map<string, Promise<string>>();
 const sheetCache = new Map<string, SheetData | null>();
 const sheetInflight = new Map<string, Promise<SheetData | null>>();
-const pdfDocumentCache = new Map<string, Promise<PdfDocument>>();
+interface PdfCacheEntry {
+  promise: Promise<PdfDocument>;
+  refs: number;
+  touchedAt: number;
+}
+
+const pdfDocumentCache = new Map<string, PdfCacheEntry>();
 const pdfPageCountCache = new Map<string, number>();
-const PAGE_STAGE_INITIAL_DELAY_MS = 163;
-const PAGE_STAGE_FAST_DELAY_MS = 78;
-const PAGE_STAGE_SLOW_DELAY_MS = 109;
 const PAGE_ENTER_STAGGER_MS = 31;
+const DATA_CACHE_LIMIT = 48;
+const PDF_CACHE_LIMIT = 3;
 
 export function DocumentPreview({
   item,
@@ -168,17 +173,21 @@ function PdfPreview({
   const [stagedPageCount, setStagedPageCount] = useState(0);
   const documentUrlRef = useRef<string | null>(null);
   const stagedPageCountRef = useRef(0);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let disposed = false;
     let loadTimer: number | null = null;
+    let acquired = false;
     const urlChanged = documentUrlRef.current !== url;
     documentUrlRef.current = url;
     setError(null);
     if (urlChanged) setPdfDocument(null);
     const cachedPageCount = pdfPageCountCache.get(url) ?? 0;
     setPageCount((current) => current === cachedPageCount ? current : cachedPageCount);
-    const load = () => loadPdfDocument(url)
+    const load = () => {
+      acquired = true;
+      return acquirePdfDocument(url)
       .then((pdf) => {
         if (disposed) return;
         setPdfDocument(pdf);
@@ -188,6 +197,7 @@ function PdfPreview({
       .catch((reason) => {
         if (!disposed) setError(reason instanceof Error ? reason.message : 'pdf_load_failed');
       });
+    };
     if (active || pdfDocumentCache.has(url)) {
       void load();
     } else {
@@ -199,10 +209,12 @@ function PdfPreview({
     return () => {
       disposed = true;
       if (loadTimer !== null) window.clearTimeout(loadTimer);
+      if (acquired) releasePdfDocument(url);
     };
   }, [active, url]);
 
   const knownPageCount = Math.max(pageCount, pages.length);
+  const pagesByIndex = useMemo(() => new Map(pages.map((page) => [page.index, page])), [pages]);
 
   useEffect(() => {
     if (!knownPageCount) {
@@ -212,44 +224,27 @@ function PdfPreview({
     }
 
     const resetCount = active
-      ? Math.min(knownPageCount, Math.max(1, stagedPageCountRef.current || 1))
+      ? Math.min(knownPageCount, Math.max(8, stagedPageCountRef.current || 0))
       : Math.min(knownPageCount, 1);
     stagedPageCountRef.current = resetCount;
     setStagedPageCount((current) => current === resetCount ? current : resetCount);
 
-    if (!active || resetCount >= knownPageCount) return;
-
-    let disposed = false;
-    let timer: number | null = null;
-    let frame: number | null = null;
-
-    const step = () => {
-      if (disposed) return;
-      const current = stagedPageCountRef.current;
-      if (current >= knownPageCount) return;
-      const increment = current < 5 ? 1 : current < 15 ? 2 : 4;
-      const next = Math.min(knownPageCount, current + increment);
-      stagedPageCountRef.current = next;
-      setStagedPageCount(next);
-      if (next < knownPageCount) {
-        timer = window.setTimeout(() => {
-          timer = null;
-          frame = requestAnimationFrame(step);
-        }, next < 7 ? PAGE_STAGE_FAST_DELAY_MS : PAGE_STAGE_SLOW_DELAY_MS);
-      }
-    };
-
-    timer = window.setTimeout(() => {
-      timer = null;
-      frame = requestAnimationFrame(step);
-    }, PAGE_STAGE_INITIAL_DELAY_MS);
-
-    return () => {
-      disposed = true;
-      if (timer !== null) window.clearTimeout(timer);
-      if (frame !== null) cancelAnimationFrame(frame);
-    };
   }, [active, knownPageCount, url]);
+
+  useEffect(() => {
+    const target = loadMoreRef.current;
+    if (!active || !target || stagedPageCount >= knownPageCount || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      setStagedPageCount((current) => {
+        const next = Math.min(knownPageCount, current + 12);
+        stagedPageCountRef.current = next;
+        return next;
+      });
+    }, { rootMargin: '1200px 0px' });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [active, knownPageCount, stagedPageCount]);
 
   if (error) return <ReaderSkeleton paper={paper} label={`PDF preview failed: ${error}`} />;
   if (!knownPageCount) return <ReaderSkeleton paper={paper} label="Loading PDF pages" />;
@@ -258,9 +253,10 @@ function PdfPreview({
   return (
     <div className="preview-reveal">
       {Array.from({ length: visiblePageCount }, (_, index) => {
-        const page = pages.find((entry) => entry.index === index + 1);
+        const page = pagesByIndex.get(index + 1);
         return <PdfPage key={index + 1} pdf={pdfDocument} pageNumber={index + 1} pageInfo={page} paper={paper} enter={active && index > 0} />;
       })}
+      {active && visiblePageCount < knownPageCount && <div ref={loadMoreRef} className="pdf-load-sentinel" aria-hidden="true" />}
     </div>
   );
 }
@@ -282,6 +278,7 @@ function PdfPage({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastPixelWidthRef = useRef(0);
   const renderedRef = useRef(false);
+  const renderTaskRef = useRef<{ promise: Promise<void>; cancel: () => void } | null>(null);
   const [ratio, setRatio] = useState(() => pageInfo ? pageInfo.widthPt / pageInfo.heightPt : paper.widthMm / paper.heightMm);
   const [rendered, setRendered] = useState(false);
   const [shouldRender, setShouldRender] = useState(() => pageNumber <= 2);
@@ -328,6 +325,8 @@ function PdfPage({
         resizeTimer = window.setTimeout(render, 120);
         return;
       }
+      renderTaskRef.current?.cancel();
+      renderTaskRef.current = null;
       const ticket = ++renderTicket;
       pdf.getPage(pageNumber).then(async (page) => {
         if (disposed || ticket !== renderTicket) return;
@@ -350,12 +349,18 @@ function PdfPage({
         if (!context) return;
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
-        await page.render({ canvas, canvasContext: context, viewport }).promise;
-        if (!disposed && ticket === renderTicket) {
-          renderedRef.current = true;
-          setRendered(true);
+        const task = page.render({ canvas, canvasContext: context, viewport });
+        renderTaskRef.current = task;
+        try {
+          await task.promise;
+          if (!disposed && ticket === renderTicket) {
+            renderedRef.current = true;
+            setRendered(true);
+          }
+        } finally {
+          if (renderTaskRef.current === task) renderTaskRef.current = null;
+          page.cleanup?.();
         }
-        page.cleanup?.();
       }).catch(() => undefined);
     };
     const frame = requestAnimationFrame(render);
@@ -372,6 +377,8 @@ function PdfPage({
       cancelAnimationFrame(frame);
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       observer?.disconnect();
+      renderTaskRef.current?.cancel();
+      renderTaskRef.current = null;
     };
   }, [pageNumber, pdf, shouldRender]);
 
@@ -480,7 +487,7 @@ function loadManifest(url: string): Promise<PreviewManifest | null> {
     .then((response) => response.ok ? response.json() : Promise.reject(new Error(`manifest_${response.status}`)))
     .then((next) => normalizeManifest(next))
     .then((next) => {
-      if (next) manifestCache.set(url, next);
+      if (next) cacheSet(manifestCache, url, next);
       return next;
     })
     .finally(() => {
@@ -499,7 +506,7 @@ function loadHtml(url: string): Promise<string> {
     .then((response) => response.ok ? response.text() : Promise.reject(new Error(`doc_html_${response.status}`)))
     .then((text) => {
       const body = extractBodyHtml(text);
-      htmlCache.set(url, body);
+      cacheSet(htmlCache, url, body);
       return body;
     })
     .finally(() => {
@@ -517,7 +524,7 @@ function loadSheet(url: string): Promise<SheetData | null> {
     .then((response) => response.ok ? response.json() : Promise.reject(new Error(`sheet_${response.status}`)))
     .then((next) => {
       const sheet = normalizeSheet(next);
-      if (sheet) sheetCache.set(url, sheet);
+      if (sheet) cacheSet(sheetCache, url, sheet);
       return sheet;
     })
     .finally(() => {
@@ -527,18 +534,43 @@ function loadSheet(url: string): Promise<SheetData | null> {
   return promise;
 }
 
-function loadPdfDocument(url: string): Promise<PdfDocument> {
-  const cached = pdfDocumentCache.get(url);
-  if (cached) return cached;
-  const promise = loadPdfjs()
-    .then((pdfjs) => pdfjs.getDocument({ url }).promise)
-    .then((pdf) => pdf as PdfDocument)
-    .catch((error) => {
-      pdfDocumentCache.delete(url);
-      throw error;
+function acquirePdfDocument(url: string): Promise<PdfDocument> {
+  let entry = pdfDocumentCache.get(url);
+  if (!entry) {
+    const promise = loadPdfjs()
+      .then((pdfjs) => pdfjs.getDocument({ url }).promise)
+      .then((pdf) => pdf as PdfDocument);
+    entry = { promise, refs: 0, touchedAt: Date.now() };
+    pdfDocumentCache.set(url, entry);
+    const created = entry;
+    void promise.catch(() => {
+      if (pdfDocumentCache.get(url) === created) pdfDocumentCache.delete(url);
     });
-  pdfDocumentCache.set(url, promise);
-  return promise;
+  }
+  entry.refs += 1;
+  entry.touchedAt = Date.now();
+  return entry.promise;
+}
+
+function releasePdfDocument(url: string): void {
+  const entry = pdfDocumentCache.get(url);
+  if (!entry) return;
+  entry.refs = Math.max(0, entry.refs - 1);
+  entry.touchedAt = Date.now();
+  trimPdfCache();
+}
+
+function trimPdfCache(): void {
+  if (pdfDocumentCache.size <= PDF_CACHE_LIMIT) return;
+  const candidates = Array.from(pdfDocumentCache.entries())
+    .filter(([, entry]) => entry.refs === 0)
+    .sort((left, right) => left[1].touchedAt - right[1].touchedAt);
+  for (const [url, entry] of candidates) {
+    if (pdfDocumentCache.size <= PDF_CACHE_LIMIT) break;
+    pdfDocumentCache.delete(url);
+    pdfPageCountCache.delete(url);
+    void entry.promise.then((pdf) => pdf.destroy?.()).catch(() => undefined);
+  }
 }
 
 function loadPdfjs(): Promise<typeof import('pdfjs-dist')> {
@@ -623,6 +655,15 @@ function paperStyle(paper: PaperInfo): CSSProperties {
 }
 
 function extractBodyHtml(html: string): string {
-  const match = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
-  return match ? match[1] : html;
+  return new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+}
+
+function cacheSet<K, V>(cache: Map<K, V>, key: K, value: V): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > DATA_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value as K | undefined;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
 }

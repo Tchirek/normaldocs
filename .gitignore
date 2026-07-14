@@ -3,6 +3,7 @@ dist/
 target/
 .wrangler/
 .dev.vars
+wrangler.production.toml
 .env
 .env.*
 !.env.example
@@ -16,14 +17,11 @@ documents/
 previews/
 .normaldocs-data/
 packages/daemon/private/
+normaldocs-daemon.config.json
 packages/daemon/vendor/libreoffice/win/**
 !packages/daemon/vendor/libreoffice/win/.gitkeep
 *.exe
 NUL
-*HANDOFF*.md
-*review*.md
+DEVELOPER-HANDOFF*.md
 *review*.txt
-*audit-notes*.md
-*anti-pattern*.md
-*internal*.md
-*private*.md
+*漏洞*.md

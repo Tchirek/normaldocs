@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS document_likes (
   PRIMARY KEY(document_id, viewer_key)
 );
 
+-- Rollback-only legacy table; current code counts the fact table directly.
 CREATE TABLE IF NOT EXISTS document_like_counts (
   document_id TEXT PRIMARY KEY,
   count INTEGER NOT NULL
@@ -58,11 +59,13 @@ CREATE TABLE IF NOT EXISTS document_views (
   PRIMARY KEY(document_id, viewer_key)
 );
 
+-- Rollback-only legacy table; current code counts the fact table directly.
 CREATE TABLE IF NOT EXISTS document_view_counts (
   document_id TEXT PRIMARY KEY,
   count INTEGER NOT NULL
 );
 
+-- Rollback-only legacy tables retained while archived Workers remain deployable.
 CREATE TABLE IF NOT EXISTS runtime_events (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -84,6 +87,13 @@ CREATE TABLE IF NOT EXISTS document_comments (
   nickname TEXT NOT NULL,
   content TEXT NOT NULL,
   html TEXT NOT NULL,
+  -- Central-account snapshot; NULL = anonymous comment.
+  user_id TEXT,
+  author_display TEXT,
+  author_badge TEXT,
+  author_avatar TEXT,
+  edit_count INTEGER NOT NULL DEFAULT 0,
+  os_label TEXT,
   created_at INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'visible'
 );
@@ -96,4 +106,20 @@ CREATE TABLE IF NOT EXISTS document_comment_likes (
   viewer_key TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   PRIMARY KEY(comment_id, viewer_key)
+);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rate_limits_expires ON rate_limits(expires_at);
+
+CREATE TABLE IF NOT EXISTS document_deletion_jobs (
+  document_id TEXT PRIMARY KEY,
+  keys_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT
 );

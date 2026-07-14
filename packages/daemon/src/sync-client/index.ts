@@ -18,7 +18,6 @@ export interface ConfirmPayload {
   pageCount?: number;
   aspectRatio: number;
   thumbKey: string;
-  r2KeyWebPrefix?: string | null;
   r2KeyPdf?: string | null;
   blurUpBase64: string;
   textSummary: string;
@@ -36,11 +35,11 @@ export class SyncClient {
     };
   }
 
-  async claim(limit = 1): Promise<ClaimedDocument[]> {
+  async claim(): Promise<ClaimedDocument[]> {
     const response = await fetch(`${this.config.workerOrigin}/api/sync/claim`, {
       method: 'POST',
       headers: this.headers(),
-      body: JSON.stringify({ deviceId: this.config.deviceId, limit })
+      body: JSON.stringify({ deviceId: this.config.deviceId })
     });
     if (!response.ok) throw new Error(`claim_failed:${response.status}`);
     const body = await response.json() as { items?: ClaimedDocument[] };
@@ -71,6 +70,15 @@ export class SyncClient {
     if (!response.ok) throw new Error(`confirm_failed:${response.status}:${await response.text()}`);
   }
 
+  async renew(documentId: string, claimToken: string): Promise<void> {
+    const response = await fetch(`${this.config.workerOrigin}/api/sync/renew`, {
+      method: 'POST',
+      headers: this.headers(),
+      body: JSON.stringify({ documentId, claimToken, deviceId: this.config.deviceId })
+    });
+    if (!response.ok) throw new Error(`renew_failed:${response.status}`);
+  }
+
   async fail(documentId: string, claimToken: string, message: string): Promise<void> {
     const response = await fetch(`${this.config.workerOrigin}/api/sync/fail`, {
       method: 'POST',
@@ -80,15 +88,4 @@ export class SyncClient {
     if (!response.ok) throw new Error(`fail_report_failed:${response.status}`);
   }
 
-  async listen(onWake: () => void): Promise<void> {
-    const response = await fetch(`${this.config.workerOrigin}/api/sync/stream`, { headers: this.headers() });
-    if (!response.ok || !response.body) throw new Error(`stream_failed:${response.status}`);
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      if (decoder.decode(chunk.value, { stream: true }).includes('document:')) onWake();
-    }
-  }
 }

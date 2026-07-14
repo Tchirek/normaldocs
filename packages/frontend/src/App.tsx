@@ -16,16 +16,12 @@ import {
   requestDeleteToken,
   retryDocument
 } from './lib/api';
+import { printErrorText } from './lib/errors';
 import type { DocumentItem } from './types/document';
 
 const MASONRY_GAP = 3;
-const CENTRE_URL = 'https://centre.example.com/';
+const CENTRE_URL = import.meta.env.VITE_NORMALDOCS_CENTRE_URL || 'https://centre.example.com/';
 type SelectionEntry = 'toolbar' | 'checkbox' | null;
-
-function openCentre(): void {
-  const opened = window.open(CENTRE_URL, '_blank', 'noopener,noreferrer');
-  if (opened) opened.opener = null;
-}
 
 export function App() {
   const [items, setItems] = useState<DocumentItem[]>([]);
@@ -38,7 +34,6 @@ export function App() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectionEntry, setSelectionEntry] = useState<SelectionEntry>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [allServerSelected, setAllServerSelected] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deletePin, setDeletePin] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -51,15 +46,17 @@ export function App() {
   const loadingRef = useRef(false);
   const queryRef = useRef('');
   const selectAllSnapshotRef = useRef<Set<string> | null>(null);
+  const listRequestRef = useRef<{ controller: AbortController; generation: number } | null>(null);
+  const listGenerationRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
   const lightboxItemIdRef = useRef<string | null>(null);
   const lightboxPhaseRef = useRef(lightbox.phase);
   const itemsRef = useRef<DocumentItem[]>([]);
   const activeIndexRef = useRef(-1);
 
-  const selectedCount = allServerSelected ? Math.max(totalCount, selected.size) : selected.size;
+  const selectedCount = selected.size;
   const selectedItems = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected]);
-  const printCandidate = !allServerSelected && selectedItems.length === 1 && selectedItems[0].status === 'ready' ? selectedItems[0] : null;
+  const printCandidate = selectedItems.length === 1 && selectedItems[0].status === 'ready' ? selectedItems[0] : null;
   const activeIndex = useMemo(() => items.findIndex((item) => item.id === lightbox.item?.id), [items, lightbox.item?.id]);
 
   const showToast = useCallback((message: string) => {
@@ -72,7 +69,6 @@ export function App() {
     setSelected(new Set());
     setSelectionMode(false);
     setSelectionEntry(null);
-    setAllServerSelected(false);
     selectAllSnapshotRef.current = null;
   }, []);
 
@@ -133,20 +129,34 @@ export function App() {
   }, [lightbox.phase]);
 
   const loadPage = useCallback(async (reset = false) => {
-    if (loadingRef.current) return;
+    if (reset) {
+      listRequestRef.current?.controller.abort();
+      loadingRef.current = false;
+      listGenerationRef.current += 1;
+    } else if (loadingRef.current) {
+      return;
+    }
+    const controller = new AbortController();
+    const generation = listGenerationRef.current;
+    listRequestRef.current = { controller, generation };
     loadingRef.current = true;
     setLoading(true);
     try {
-      const page = await listDocuments(reset ? null : cursorRef.current, queryRef.current);
+      const page = await listDocuments(reset ? null : cursorRef.current, queryRef.current, controller.signal);
+      if (generation !== listGenerationRef.current) return;
       setItems((current) => reset ? page.items : mergeDocuments(current, page.items));
       setTotalCount(page.total ?? page.items.length);
       cursorRef.current = page.nextCursor;
       setCursor(page.nextCursor);
     } catch (error) {
+      if (controller.signal.aborted) return;
       showToast(error instanceof Error ? error.message : '文档列表加载失败。');
     } finally {
-      loadingRef.current = false;
-      setLoading(false);
+      if (listRequestRef.current?.controller === controller) {
+        listRequestRef.current = null;
+        loadingRef.current = false;
+        setLoading(false);
+      }
     }
   }, [showToast]);
 
@@ -156,15 +166,6 @@ export function App() {
     clearSelection();
     void loadPage(true);
   }, [clearSelection, loadPage, query]);
-
-  useEffect(() => {
-    if (!allServerSelected) return;
-    setSelected((current) => {
-      const next = new Set(current);
-      for (const item of items) next.add(item.id);
-      return next;
-    });
-  }, [allServerSelected, items]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -210,7 +211,6 @@ export function App() {
       setSelectionMode(true);
       setSelectionEntry('checkbox');
     }
-    setAllServerSelected(false);
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
@@ -225,13 +225,12 @@ export function App() {
   };
 
   const selectAll = () => {
-    if (totalCount === 0) return;
+    if (items.length === 0) return;
     setSelectionMode(true);
     setSelectionEntry((entry) => entry ?? 'toolbar');
-    if (allServerSelected) {
+    if (items.every((item) => selected.has(item.id))) {
       const restored = new Set(selectAllSnapshotRef.current || []);
       selectAllSnapshotRef.current = null;
-      setAllServerSelected(false);
       setSelected(restored);
       if (restored.size === 0 && selectionEntry === 'checkbox') {
         setSelectionMode(false);
@@ -240,7 +239,6 @@ export function App() {
       return;
     }
     selectAllSnapshotRef.current = new Set(selected);
-    setAllServerSelected(true);
     setSelected(new Set(items.map((item) => item.id)));
   };
 
@@ -274,9 +272,6 @@ export function App() {
 
   const downloadSelected = () => {
     const docs = items.filter((item) => selected.has(item.id));
-    if (allServerSelected && selected.size < totalCount) {
-      showToast('正在下载已加载的文档；完整打包下载稍后接入。');
-    }
     docs.forEach((item, index) => {
       window.setTimeout(() => {
         const link = document.createElement('a');
@@ -298,14 +293,6 @@ export function App() {
     try {
       const results = await Promise.allSettled(ids.map((id) => deleteDocument(id)));
       const deleted = ids.filter((_, index) => results[index].status === 'fulfilled');
-      const unauthorized = results.some((result) => result.status === 'rejected' && /unauthorized|delete_token_required/.test(String(result.reason)));
-      const notConfigured = results.some((result) => result.status === 'rejected' && /delete_auth_not_configured/.test(String(result.reason)));
-      if (notConfigured) throw new Error('delete_auth_not_configured');
-      if (unauthorized) {
-        clearDeleteToken();
-        setDeleteDialogOpen(true);
-        throw new Error('unauthorized');
-      }
       if (deleted.length > 0) {
         setItems((current) => current.filter((item) => !deleted.includes(item.id)));
         setTotalCount((current) => Math.max(0, current - deleted.length));
@@ -314,6 +301,14 @@ export function App() {
           for (const id of deleted) next.delete(id);
           return next;
         });
+      }
+      const unauthorized = results.some((result) => result.status === 'rejected' && /unauthorized|delete_token_required/.test(String(result.reason)));
+      const notConfigured = results.some((result) => result.status === 'rejected' && /delete_auth_not_configured/.test(String(result.reason)));
+      if (notConfigured) throw new Error('delete_auth_not_configured');
+      if (unauthorized) {
+        clearDeleteToken();
+        setDeleteDialogOpen(true);
+        throw new Error('unauthorized');
       }
       if (deleted.length === ids.length) {
         setDeleteDialogOpen(false);
@@ -356,15 +351,16 @@ export function App() {
   return (
     <main id="app-shell">
       <header id="toolbar" aria-label="NormalDocs toolbar">
-        <button
+        <a
           className={`brand ${brandReady ? 'brand-ready' : ''}`}
-          type="button"
+          href={CENTRE_URL}
+          target="_blank"
+          rel="noopener noreferrer"
           aria-label="NormalWorkspace"
           title="NormalWorkspace"
-          onClick={openCentre}
         >
           <span className="brand-normal">Normal</span><span className="brand-docs">Docs</span>
-        </button>
+        </a>
 
         <form className={`toolbar-search ${queryInput ? 'has-value' : ''}`} role="search" onSubmit={(event) => event.preventDefault()}>
           <Search size={15} strokeWidth={1.9} aria-hidden="true" />
@@ -482,7 +478,6 @@ export function App() {
     </main>
   );
 }
-
 function DeletePinDialog({
   pin,
   error,
@@ -562,14 +557,4 @@ function deleteErrorText(message: string): string {
   if (message.includes('delete_auth_not_configured')) return 'Delete key is not configured.';
   if (message.includes('unauthorized')) return 'Delete key is incorrect or expired.';
   return 'Delete failed. Please try again later.';
-}
-
-function printErrorText(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  if (message.includes('print_handoff_not_configured')) return '打印服务还没有配置 609 handoff secret。';
-  if (message.includes('document_not_ready')) return '文档还没准备好，稍后再试。';
-  if (message.includes('print_session_failed')) return '609 打印会话创建失败。';
-  if (message.includes('print_upload_failed')) return '发送到 609 的文件上传失败。';
-  if (message.includes('print_notify_failed')) return '609 打印通知失败。';
-  return '发送到 609 失败，请稍后重试。';
 }

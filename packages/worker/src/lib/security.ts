@@ -52,6 +52,6 @@ export function viewerIdFromHeader(request: Request): string | null {
 
 export async function requireDaemon(request: Request, secret: string): Promise<Response | null> {
   const header = request.headers.get('Authorization') || '';
-  if (header === `Bearer ${secret}`) return null;
+  if (constantTimeEqual(header, `Bearer ${secret}`)) return null;
   return Response.json({ error: 'daemon_unauthorized' }, { status: 401 });
 }

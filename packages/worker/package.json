@@ -5,16 +5,17 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "build": "tsc --noEmit"
+    "build": "tsc --noEmit",
+    "test": "node test-byte-range.mjs && node test-search.mjs"
   },
   "dependencies": {
     "aws4fetch": "^1.0.20",
-    "hono": "^4.6.16",
-    "nanoid": "^5.0.9"
+    "hono": "^4.12.30",
+    "nanoid": "^5.1.16"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250601.0",
+    "@cloudflare/workers-types": "^4.20260702.1",
     "typescript": "^5.8.3",
-    "wrangler": "^4.100.0"
+    "wrangler": "^4.110.0"
   }
 }

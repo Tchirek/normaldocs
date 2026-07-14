@@ -11,7 +11,7 @@ export function corsHeaders(env: Env, requestOrOrigin: Request | string | null, 
     : requestOrOrigin?.headers.get('Origin') || null;
   const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': methods,
-    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Viewer-Id,X-Device-Id,X-Device-Name',
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Viewer-Id,X-Upload-Token,X-Device-Id,X-Device-Name',
     'Access-Control-Max-Age': '600',
     Vary: 'Origin'
   };

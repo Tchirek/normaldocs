@@ -2,6 +2,7 @@ import { AlertCircle, Check, FileText, Heart, LoaderCircle, MessageCircle, Print
 import type React from 'react';
 import { useEffect, useState } from 'react';
 import { displayFilename, extensionLabel, prettyBytes } from '../../lib/filename';
+import { absoluteApiUrl } from '../../lib/api';
 import type { DocumentItem } from '../../types/document';
 
 interface Props {
@@ -72,7 +73,7 @@ export function DocumentCard({ item, selected, selectionMode, onOpen, onToggleSe
             {item.blurUpBase64 && <img className="photo-placeholder" src={item.blurUpBase64} alt="" draggable={false} />}
             <img
               className={`photo-image ${imageLoaded ? 'is-loaded' : ''}`}
-              src={item.thumbUrl || ''}
+              src={absoluteApiUrl(item.thumbUrl || '')}
               alt=""
               draggable={false}
               onLoad={(event) => {

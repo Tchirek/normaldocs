@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { Env, Variables } from '../types';
+import { parseByteRange } from '../lib/byte-range';
 import { getDocument } from '../lib/documents';
 
 export const downloadRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -21,7 +22,7 @@ previewRoute.get('/:id/manifest', async (c) => {
   if (!row?.preview_manifest_key) return c.json({ error: 'preview_not_ready' }, 404);
   const object = await c.env.R2.get(row.preview_manifest_key);
   if (!object) return c.json({ error: 'object_not_found' }, 404);
-  return r2ObjectResponse(object, { contentType: 'application/json; charset=utf-8', cacheControl: 'public, max-age=300' });
+  return r2ObjectResponse(object, { contentType: 'application/json; charset=utf-8', cacheControl: 'public, max-age=31536000, immutable' });
 });
 
 previewRoute.get('/:id/html', async (c) => {
@@ -29,7 +30,7 @@ previewRoute.get('/:id/html', async (c) => {
   if (row?.preview_kind !== 'docx-html') return c.json({ error: 'preview_not_ready' }, 404);
   const object = await c.env.R2.get(`preview/${row.id}/doc.html`);
   if (!object) return c.json({ error: 'object_not_found' }, 404);
-  return r2ObjectResponse(object, { contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=300' });
+  return r2ObjectResponse(object, { contentType: 'text/html; charset=utf-8', cacheControl: 'public, max-age=31536000, immutable' });
 });
 
 previewRoute.get('/:id/sheet/:index', async (c) => {
@@ -41,7 +42,7 @@ previewRoute.get('/:id/sheet/:index', async (c) => {
   }
   const object = await c.env.R2.get(`preview/${row.id}/sheet-${index}.json`);
   if (!object) return c.json({ error: 'object_not_found' }, 404);
-  return r2ObjectResponse(object, { contentType: 'application/json; charset=utf-8', cacheControl: 'public, max-age=300' });
+  return r2ObjectResponse(object, { contentType: 'application/json; charset=utf-8', cacheControl: 'public, max-age=31536000, immutable' });
 });
 
 previewRoute.get('/:id/thumb', async (c) => {
@@ -52,25 +53,13 @@ previewRoute.get('/:id/thumb', async (c) => {
   return r2ObjectResponse(object, { contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable' });
 });
 
-previewRoute.get('/:id/page/:page', async (c) => {
-  const row = await getDocument(c.env, c.req.param('id'));
-  if (!row?.r2_key_web_prefix) return c.json({ error: 'preview_not_ready' }, 404);
-  const page = Number.parseInt(c.req.param('page'), 10);
-  if (!Number.isInteger(page) || page < 1 || (row.page_count !== null && page > row.page_count)) {
-    return c.json({ error: 'invalid_page' }, 400);
-  }
-  const object = await c.env.R2.get(`${row.r2_key_web_prefix}/page-${page}.webp`);
-  if (!object) return c.json({ error: 'object_not_found' }, 404);
-  return r2ObjectResponse(object, { contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable' });
-});
-
 previewRoute.get('/:id/pdf', async (c) => {
   const row = await getDocument(c.env, c.req.param('id'));
   if (!row?.r2_key_pdf) return c.json({ error: 'pdf_not_ready' }, 404);
   return r2KeyResponse(c.env.R2, row.r2_key_pdf, c.req.raw, {
     contentType: 'application/pdf',
     downloadName: row.filename.replace(/\.[^.]+$/, '.pdf'),
-    cacheControl: 'private, max-age=300'
+    cacheControl: 'public, max-age=31536000, immutable'
   });
 });
 
@@ -127,27 +116,6 @@ function r2ObjectResponse(
   if (options.cacheControl) headers.set('Cache-Control', options.cacheControl);
   if (options.downloadName) headers.set('Content-Disposition', contentDisposition(options.downloadName));
   return new Response(object.body, { status: options.range ? 206 : 200, headers });
-}
-
-function parseByteRange(value: string, size: number): { start: number; end: number; length: number } | null {
-  const match = value.match(/^bytes=(\d*)-(\d*)$/);
-  if (!match || size <= 0) return null;
-  const [, startRaw, endRaw] = match;
-  if (!startRaw && !endRaw) return null;
-  let start: number;
-  let end: number;
-  if (!startRaw) {
-    const suffix = Number(endRaw);
-    if (!Number.isFinite(suffix) || suffix <= 0) return null;
-    start = Math.max(0, size - suffix);
-    end = size - 1;
-  } else {
-    start = Number(startRaw);
-    end = endRaw ? Number(endRaw) : size - 1;
-  }
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= size || end < start) return null;
-  end = Math.min(end, size - 1);
-  return { start, end, length: end - start + 1 };
 }
 
 function jsonHeaders(status: number): ResponseInit {

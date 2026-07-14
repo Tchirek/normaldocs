@@ -1,4 +1,4 @@
-const { createWriteStream, existsSync, mkdirSync, statSync } = require('node:fs');
+const { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -30,6 +30,14 @@ mkdirSync(vendorRoot, { recursive: true });
     console.log(`Downloading ${msiUrl}`);
     await download(msiUrl, msiPath);
   }
+  try {
+    verifyAuthenticode(msiPath);
+  } catch {
+    rmSync(msiPath, { force: true });
+    console.log('Cached installer failed signature verification; downloading a clean copy.');
+    await download(msiUrl, msiPath);
+    verifyAuthenticode(msiPath);
+  }
 
   console.log(`Extracting ${msiPath}`);
   const result = spawnSync('msiexec.exe', ['/a', msiPath, `TARGETDIR=${vendorRoot}`, '/qn', '/norestart'], {
@@ -51,6 +59,8 @@ mkdirSync(vendorRoot, { recursive: true });
 function download(url, target, redirects = 0) {
   if (redirects > 8) return Promise.reject(new Error('Too many redirects while downloading LibreOffice.'));
   const transport = url.startsWith('https:') ? https : http;
+  const part = `${target}.part`;
+  rmSync(part, { force: true });
   return new Promise((resolve, reject) => {
     const request = transport.get(url, (response) => {
       if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
@@ -64,11 +74,33 @@ function download(url, target, redirects = 0) {
         reject(new Error(`Download failed: HTTP ${response.statusCode}`));
         return;
       }
-      const file = createWriteStream(target);
+      const file = createWriteStream(part, { flags: 'wx' });
       response.pipe(file);
-      file.on('finish', () => file.close(resolve));
-      file.on('error', reject);
+      file.on('finish', () => file.close(() => {
+        renameSync(part, target);
+        resolve();
+      }));
+      file.on('error', (error) => {
+        rmSync(part, { force: true });
+        reject(error);
+      });
     });
     request.on('error', reject);
   });
+}
+
+function verifyAuthenticode(filePath) {
+  const result = spawnSync('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    '(Get-AuthenticodeSignature -LiteralPath $env:NORMALDOCS_MSI).Status'
+  ], {
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, NORMALDOCS_MSI: filePath }
+  });
+  if (result.status !== 0 || result.stdout.trim() !== 'Valid') {
+    throw new Error(`LibreOffice MSI signature verification failed: ${result.stdout.trim() || result.stderr.trim() || result.status}`);
+  }
 }

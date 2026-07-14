@@ -2,22 +2,21 @@
 
 ## Reporting a vulnerability
 
-Please report security issues privately via a
+Please use a private
 [GitHub security advisory](https://github.com/Tchirek/normaldocs/security/advisories/new)
 rather than a public issue.
 
-## Handling of secrets
-
-- Real secrets never belong in the repository. The Worker reads them from
-  `.dev.vars` locally and from `wrangler secret put` in production.
-- `packages/worker/.dev.vars.example` documents every secret with placeholder
-  values only.
-
 ## Trust boundaries
 
-- The browser uploads originals directly to R2 via short-lived signed URLs; the
-  Worker only signs URLs and records metadata in D1.
-- The local daemon authenticates to the Worker with `DAEMON_SECRET`.
-- Comments load through the independent SicSic iframe boundary, verified with
-  `COMMENTS_CALLBACK_SECRET`.
-- Destructive actions are gated by a hashed PIN, never a raw PIN in the repo.
+- Browser uploads use a short-lived presigned R2 URL plus a separate upload
+  session token for Worker callbacks.
+- The daemon authenticates with `DAEMON_SECRET`; production packages containing
+  it are private artifacts and must not be redistributed publicly.
+- Central-account tokens are introspected server-side. Invalid or unavailable
+  authentication never silently falls back to an anonymous write.
+- Destructive document actions require a short-lived delete token and are
+  rate-limited. The configured value is a PIN hash, never a raw PIN.
+- Comment iframe messages require both the exact origin and expected window.
+
+Real values belong in `.dev.vars`, Wrangler secrets, ignored production config,
+or the ignored private daemon package config.
