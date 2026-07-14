@@ -33,6 +33,8 @@ interface PdfCacheEntry {
 
 const pdfDocumentCache = new Map<string, PdfCacheEntry>();
 const pdfPageCountCache = new Map<string, number>();
+let pdfFirstPageSnapshot: { url: string; src: string; aspectRatio: number } | null = null;
+let pdfSnapshotTicket = 0;
 const PAGE_ENTER_STAGGER_MS = 31;
 const DATA_CACHE_LIMIT = 48;
 const PDF_CACHE_LIMIT = 3;
@@ -173,8 +175,10 @@ function PdfPreview({
   const [firstPageReady, setFirstPageReady] = useState(false);
   const [stagedPageCount, setStagedPageCount] = useState(0);
   const documentUrlRef = useRef<string | null>(null);
+  const firstPageCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stagedPageCountRef = useRef(0);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const warmSnapshot = pdfFirstPageSnapshot?.url === url ? pdfFirstPageSnapshot : null;
 
   useEffect(() => {
     let disposed = false;
@@ -186,6 +190,7 @@ function PdfPreview({
     if (urlChanged) {
       setPdfDocument(null);
       setFirstPageReady(false);
+      firstPageCanvasRef.current = null;
     }
     const cachedPageCount = pdfPageCountCache.get(url) ?? 0;
     setPageCount((current) => current === cachedPageCount ? current : cachedPageCount);
@@ -219,7 +224,16 @@ function PdfPreview({
 
   const knownPageCount = Math.max(pageCount, pages.length);
   const pagesByIndex = useMemo(() => new Map(pages.map((page) => [page.index, page])), [pages]);
-  const revealPages = useCallback(() => setFirstPageReady(true), []);
+  const revealPages = useCallback((canvas: HTMLCanvasElement) => {
+    firstPageCanvasRef.current = canvas;
+    setFirstPageReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (active && firstPageReady && firstPageCanvasRef.current) {
+      cachePdfFirstPageSnapshot(url, firstPageCanvasRef.current);
+    }
+  }, [active, firstPageReady, url]);
 
   useEffect(() => {
     if (!knownPageCount) {
@@ -256,7 +270,15 @@ function PdfPreview({
 
   return (
     <div className={`pdf-preview-shell preview-reveal ${firstPageReady ? 'is-ready' : 'is-loading'}`}>
-      {!firstPageReady && <ReaderSkeleton paper={paper} label="Loading document preview" />}
+      <div className="pdf-preview-placeholder" aria-hidden={firstPageReady}>
+        {warmSnapshot ? (
+          <section className="paper-page pdf-preview-snapshot" style={{ aspectRatio: warmSnapshot.aspectRatio }}>
+            <img src={warmSnapshot.src} alt="" />
+          </section>
+        ) : (
+          <ReaderSkeleton paper={paper} label="Loading document preview" />
+        )}
+      </div>
       <div className="pdf-preview-pages" aria-hidden={!firstPageReady}>
         {Array.from({ length: visiblePageCount }, (_, index) => {
           const page = pagesByIndex.get(index + 1);
@@ -281,7 +303,7 @@ function PdfPage({
   pageInfo?: PreviewManifestPage;
   paper: PaperInfo;
   enter: boolean;
-  onRendered?: () => void;
+  onRendered?: (canvas: HTMLCanvasElement) => void;
 }) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -365,7 +387,7 @@ function PdfPage({
           if (!disposed && ticket === renderTicket) {
             renderedRef.current = true;
             setRendered(true);
-            onRendered?.();
+            onRendered?.(canvas);
           }
         } finally {
           if (renderTaskRef.current === task) renderTaskRef.current = null;
@@ -578,6 +600,17 @@ function trimPdfCache(): void {
     pdfPageCountCache.delete(url);
     void entry.promise.then((pdf) => pdf.destroy?.()).catch(() => undefined);
   }
+}
+
+function cachePdfFirstPageSnapshot(url: string, canvas: HTMLCanvasElement): void {
+  const ticket = ++pdfSnapshotTicket;
+  const aspectRatio = canvas.width / canvas.height;
+  canvas.toBlob((blob) => {
+    if (!blob || ticket !== pdfSnapshotTicket) return;
+    const src = URL.createObjectURL(blob);
+    if (pdfFirstPageSnapshot) URL.revokeObjectURL(pdfFirstPageSnapshot.src);
+    pdfFirstPageSnapshot = { url, src, aspectRatio };
+  }, 'image/webp', 0.86);
 }
 
 function loadPdfjs(): Promise<typeof import('pdfjs-dist')> {

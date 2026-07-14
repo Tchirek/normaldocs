@@ -31,6 +31,12 @@ async function walk(dir) {
 
 await walk(root);
 
+const previewSource = await readFile(path.join(root, 'packages/frontend/src/features/lightbox/DocumentPreview.tsx'), 'utf8');
+const previewStyles = await readFile(path.join(root, 'packages/frontend/src/style.css'), 'utf8');
+if (!previewSource.includes('pdf-preview-snapshot')) findings.push('document preview: warm first-page snapshot missing');
+if (!previewStyles.includes('.pdf-preview-shell.is-ready .paper-page.page-enter')) findings.push('document preview: page animation is not gated on reveal');
+if (previewStyles.includes('.pdf-page-loading') || previewStyles.includes('.sheet-loading')) findings.push('document preview: redundant loading state restored');
+
 if (findings.length > 0) {
   console.error(findings.join('\n'));
   process.exit(1);
