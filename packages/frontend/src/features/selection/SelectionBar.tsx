@@ -1,5 +1,5 @@
 import { Download, LoaderCircle, Printer, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface Props {
   visible: boolean;
@@ -26,11 +26,31 @@ export function SelectionBar({
   onDelete,
   onPrint
 }: Props) {
+  const deleteTimerRef = useRef<number | null>(null);
+  const deleteFiredRef = useRef(false);
   const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
     if (!printVisible) setPrinting(false);
   }, [printVisible]);
+
+  const cancelDeleteHold = () => {
+    if (deleteTimerRef.current !== null) window.clearTimeout(deleteTimerRef.current);
+    deleteTimerRef.current = null;
+  };
+
+  useEffect(() => cancelDeleteHold, []);
+
+  const beginDeleteHold = () => {
+    if (deleteDisabled || count === 0) return;
+    deleteFiredRef.current = false;
+    cancelDeleteHold();
+    deleteTimerRef.current = window.setTimeout(() => {
+      deleteFiredRef.current = true;
+      onDelete();
+      cancelDeleteHold();
+    }, 3000);
+  };
 
   const handlePrint = async () => {
     if (!printVisible || printing) return;
@@ -83,9 +103,20 @@ export function SelectionBar({
         <button
           className="selection-action selection-close-action"
           type="button"
-          onClick={onClear}
+          onPointerDown={beginDeleteHold}
+          onPointerUp={cancelDeleteHold}
+          onPointerCancel={cancelDeleteHold}
+          onPointerLeave={cancelDeleteHold}
+          onClick={(event) => {
+            if (deleteFiredRef.current) {
+              event.preventDefault();
+              deleteFiredRef.current = false;
+              return;
+            }
+            onClear();
+          }}
           aria-label="Exit selection"
-          title="Exit selection"
+          title="Exit selection (hold for 3 seconds to delete)"
         >
           <X size={18} strokeWidth={2.2} />
         </button>
