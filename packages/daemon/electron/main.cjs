@@ -15,8 +15,6 @@ applyPortableEnv();
 
 let win = null;
 let child = null;
-let tunnel = null;
-let quitting = false;
 const lines = [];
 
 function findWorkspaceRoot(start) {
@@ -98,10 +96,7 @@ function envNameForConfigKey(key) {
     daemonSecret: 'NORMALDOCS_DAEMON_SECRET',
     dataDir: 'NORMALDOCS_DATA_DIR',
     deviceId: 'NORMALDOCS_DEVICE_ID',
-    localPort: 'NORMALDOCS_LOCAL_PORT',
     libreOfficeBin: 'LIBREOFFICE_BIN',
-    cloudflaredBin: 'NORMALDOCS_CLOUDFLARED_BIN',
-    quickTunnel: 'NORMALDOCS_QUICK_TUNNEL'
   };
   if (known[key]) return known[key];
   return /^[A-Z0-9_]+$/.test(key) ? key : `NORMALDOCS_${key.replace(/[A-Z]/g, (letter) => `_${letter}`).toUpperCase()}`;
@@ -120,7 +115,6 @@ function aliasEnv(name) {
     NORMALDOCS_DAEMON_SECRET: ['DAEMON_SECRET'],
     NORMALDOCS_WORKER_ORIGIN: ['WORKER_ORIGIN'],
     NORMALDOCS_DATA_DIR: ['DATA_DIR'],
-    NORMALDOCS_LOCAL_PORT: ['LOCAL_PORT'],
     NORMALDOCS_DEVICE_ID: ['DAEMON_DEVICE_ID', 'DEVICE_ID']
   }[name] || [];
   for (const key of aliases) {
@@ -134,11 +128,8 @@ function configValue(name) {
     NORMALDOCS_DAEMON_SECRET: ['NORMALDOCS_DAEMON_SECRET', 'DAEMON_SECRET', 'daemonSecret', 'daemon_secret'],
     NORMALDOCS_WORKER_ORIGIN: ['NORMALDOCS_WORKER_ORIGIN', 'WORKER_ORIGIN', 'workerOrigin', 'worker_origin'],
     NORMALDOCS_DATA_DIR: ['NORMALDOCS_DATA_DIR', 'DATA_DIR', 'dataDir', 'data_dir'],
-    NORMALDOCS_LOCAL_PORT: ['NORMALDOCS_LOCAL_PORT', 'LOCAL_PORT', 'localPort', 'local_port'],
     NORMALDOCS_DEVICE_ID: ['NORMALDOCS_DEVICE_ID', 'NORMALDOCS_DAEMON_DEVICE_ID', 'DEVICE_ID', 'deviceId', 'device_id'],
-    NORMALDOCS_CLOUDFLARED_BIN: ['NORMALDOCS_CLOUDFLARED_BIN', 'cloudflaredBin', 'cloudflared_bin'],
     NORMALDOCS_RESOURCES_PATH: ['NORMALDOCS_RESOURCES_PATH', 'resourcesPath', 'resources_path'],
-    NORMALDOCS_QUICK_TUNNEL: ['NORMALDOCS_QUICK_TUNNEL', 'quickTunnel', 'quick_tunnel'],
     LIBREOFFICE_BIN: ['LIBREOFFICE_BIN', 'libreOfficeBin', 'libreoffice_bin']
   }[name] || [name, name.replace(/^NORMALDOCS_/, '').toLowerCase()];
   for (const key of aliases) {
@@ -150,7 +141,9 @@ function configValue(name) {
 }
 
 function resolvedDataDir() {
-  return path.resolve(workspaceRoot, env('NORMALDOCS_DATA_DIR', '.normaldocs-data'));
+  const configured = env('NORMALDOCS_DATA_DIR');
+  if (configured) return path.resolve(workspaceRoot, configured);
+  return isBuilt ? path.join(app.getPath('userData'), 'data') : path.resolve(workspaceRoot, '.normaldocs-data');
 }
 
 function commandPath(command) {
@@ -228,7 +221,7 @@ function metrics() {
   return {
     ready: lines.filter((line) => /\[normaldocs\]\s+ready\b/i.test(line.text)).length,
     failed: lines.filter((line) => /\[normaldocs\]\s+failed\b/i.test(line.text)).length,
-    reconnects: lines.filter((line) => /reconnecting|stream_failed/i.test(line.text)).length
+    reconnects: lines.filter((line) => /polling failed|claim_failed/i.test(line.text)).length
   };
 }
 
@@ -245,7 +238,6 @@ function diagnostics() {
     deviceId,
     dataDir,
     libreOfficeBin,
-    localPort: Number(env('NORMALDOCS_LOCAL_PORT', '8792')),
     hasDaemonSecret: Boolean(env('NORMALDOCS_DAEMON_SECRET')),
     builtCoreExists: existsSync(path.join(projectRoot, 'dist', 'index.js'))
   };
@@ -268,31 +260,30 @@ function startDaemon() {
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const command = useBuiltCore ? process.execPath : npm;
   const args = useBuiltCore ? ['--enable-source-maps', builtEntry] : ['run', 'dev:core'];
-  child = spawn(command, args, {
+  const spawned = spawn(command, args, {
     cwd: useBuiltCore ? path.dirname(process.execPath) : projectRoot,
     env: buildDaemonEnv(useBuiltCore),
     windowsHide: true
   });
+  child = spawned;
   push(`[gui] starting daemon via ${useBuiltCore ? 'embedded runtime' : 'npm run dev:core'}`);
   if (!env('NORMALDOCS_DAEMON_SECRET')) {
     push('[gui] NORMALDOCS_DAEMON_SECRET is missing; the Worker will reject sync requests.', 'error');
   }
-  child.stdout.setEncoding('utf8');
-  child.stderr.setEncoding('utf8');
-  child.stdout.on('data', (chunk) => chunk.split(/\r?\n/).forEach((line) => push(line, 'info')));
-  child.stderr.on('data', (chunk) => chunk.split(/\r?\n/).forEach((line) => push(line, /failed|fatal|error/i.test(line) ? 'error' : 'warn')));
-  child.on('error', (error) => {
+  spawned.stdout.setEncoding('utf8');
+  spawned.stderr.setEncoding('utf8');
+  spawned.stdout.on('data', (chunk) => chunk.split(/\r?\n/).forEach((line) => push(line, 'info')));
+  spawned.stderr.on('data', (chunk) => chunk.split(/\r?\n/).forEach((line) => push(line, /failed|fatal|error/i.test(line) ? 'error' : 'warn')));
+  spawned.on('error', (error) => {
     push(`[gui] daemon spawn failed: ${error.message}`, 'error');
-    child = null;
+    if (child === spawned) child = null;
     safeSend('daemon:status', status());
   });
-  child.on('exit', (code, signal) => {
+  spawned.on('exit', (code, signal) => {
     push(`[gui] daemon exited code=${code ?? 'null'} signal=${signal ?? 'null'}`, code === 0 ? 'info' : 'warn');
-    child = null;
-    stopTunnel();
+    if (child === spawned) child = null;
     safeSend('daemon:status', status());
   });
-  startTunnel();
   safeSend('daemon:status', status());
   return status();
 }
@@ -306,7 +297,6 @@ function buildDaemonEnv(useBuiltCore = false) {
     DAEMON_SECRET: daemonSecret,
     NORMALDOCS_DATA_DIR: resolvedDataDir(),
     NORMALDOCS_DEVICE_ID: env('NORMALDOCS_DEVICE_ID', env('NORMALDOCS_DAEMON_DEVICE_ID', '')),
-    NORMALDOCS_LOCAL_PORT: String(Number(env('NORMALDOCS_LOCAL_PORT', '8792')) || 8792),
     NORMALDOCS_RESOURCES_PATH: resourcesRoot,
     LIBREOFFICE_BIN: normalizeExecutablePath(resolveLibreOfficeLabel(), 'soffice')
   };
@@ -316,83 +306,35 @@ function buildDaemonEnv(useBuiltCore = false) {
   return next;
 }
 
-function stopDaemon() {
+async function stopDaemon() {
   if (!child) return status();
+  const running = child;
   push('[gui] stopping daemon process');
-  child.kill();
-  child = null;
-  stopTunnel();
-  safeSend('daemon:status', status());
+  await new Promise((resolve) => {
+    let exited = false;
+    const forceTimer = setTimeout(() => {
+      if (!exited) running.kill('SIGKILL');
+    }, 3_000);
+    running.once('exit', () => {
+      exited = true;
+      clearTimeout(forceTimer);
+      resolve();
+    });
+    if (!running.kill()) {
+      clearTimeout(forceTimer);
+      resolve();
+    }
+  });
+  if (child === running) child = null;
   return status();
-}
-
-function cloudflaredPath() {
-  const configured = env('NORMALDOCS_CLOUDFLARED_BIN');
-  if (configured && existsSync(configured)) return configured;
-  const candidates = uniquePaths([
-    path.join(resourcesRoot, 'vendor', 'cloudflared', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared'),
-    path.join(projectRoot, 'vendor', 'cloudflared', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared')
-  ]);
-  const bundled = candidates.find((candidate) => existsSync(candidate));
-  if (bundled) return bundled;
-  const fromPath = commandPath('cloudflared');
-  return fromPath || null;
 }
 
 function normalizeExecutablePath(value, fallback) {
   return value && !String(value).includes('not found') ? value : fallback;
 }
 
-function startTunnel() {
-  if (tunnel || env('NORMALDOCS_QUICK_TUNNEL', 'true') === 'false') return;
-  const bin = cloudflaredPath();
-  if (!bin) {
-    push('[tunnel] cloudflared not found; local sync still works over outbound HTTPS.', 'warn');
-    return;
-  }
-  const localPort = Number(env('NORMALDOCS_LOCAL_PORT', '8792'));
-  tunnel = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${localPort}`], { windowsHide: true });
-  push(`[tunnel] starting Quick Tunnel for http://127.0.0.1:${localPort}`);
-  tunnel.stdout?.setEncoding('utf8');
-  tunnel.stderr?.setEncoding('utf8');
-  const parse = (chunk) => String(chunk).split(/\r?\n/).forEach((line) => {
-    push(line, 'info');
-    const match = line.match(/https:\/\/[-a-z0-9.]+\.trycloudflare\.com/i);
-    if (match) void publishTunnelUrl(match[0]);
-  });
-  tunnel.stdout?.on('data', parse);
-  tunnel.stderr?.on('data', parse);
-  tunnel.on('exit', (code, signal) => {
-    push(`[tunnel] exited code=${code ?? 'null'} signal=${signal ?? 'null'}`, 'warn');
-    tunnel = null;
-  });
-}
-
-function stopTunnel() {
-  if (!tunnel) return;
-  tunnel.kill();
-  tunnel = null;
-}
-
-async function publishTunnelUrl(url) {
-  const workerOrigin = env('NORMALDOCS_WORKER_ORIGIN', 'https://api.docs.example.com').replace(/\/+$/, '');
-  const secret = env('NORMALDOCS_DAEMON_SECRET');
-  if (!secret) return;
-  try {
-    const response = await fetch(`${workerOrigin}/api/sync/tunnel-url`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
-    });
-    push(response.ok ? `[tunnel] published ${url}` : `[tunnel] publish failed: ${response.status}`, response.ok ? 'info' : 'warn');
-  } catch (error) {
-    push(`[tunnel] publish failed: ${error.message}`, 'warn');
-  }
-}
-
 async function restartDaemon() {
-  stopDaemon();
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await stopDaemon();
   return startDaemon();
 }
 
@@ -566,7 +508,6 @@ function pageHtml() {
         <button id="chooseData">Choose Sync Folder</button>
         <button id="openWeb">Open NormalDocs</button>
         <button id="openData">Open Data Folder</button>
-        <button id="openHealth">Open Health</button>
       </div>
       <div class="grid" aria-label="daemon metrics">
         <div class="stat"><strong id="readyCount">0</strong><span>ready this session</span></div>
@@ -585,7 +526,7 @@ function pageHtml() {
       <pre id="log" class="log"></pre>
     </section>
 
-    <footer>Keep this window running to process pending documents. File bytes do not travel through a Tunnel; the daemon pulls work from the Worker/R2 path over outbound HTTPS.</footer>
+    <footer>Keep this window running to process pending documents. The daemon communicates with the Worker over outbound HTTPS only.</footer>
   </main>
   <script>
     const api = window.normalDocsDaemon;
@@ -596,19 +537,26 @@ function pageHtml() {
     const checks = document.getElementById('checks');
 
     function checkCard(tone, title, detail) {
-      return '<div class="check ' + tone + '"><strong>' + title + '</strong><span>' + detail + '</span></div>';
+      const card = document.createElement('div');
+      card.className = 'check ' + tone;
+      const heading = document.createElement('strong');
+      heading.textContent = title;
+      const description = document.createElement('span');
+      description.textContent = detail;
+      card.append(heading, description);
+      return card;
     }
 
     function renderChecks(diag) {
       const libreOk = !String(diag.libreOfficeBin).includes('not found');
-      checks.innerHTML = [
+      checks.replaceChildren(
         checkCard(diag.hasDaemonSecret ? 'good' : 'bad', diag.hasDaemonSecret ? 'Daemon secret ready' : 'Daemon secret missing', 'NORMALDOCS_DAEMON_SECRET'),
         checkCard('good', 'Worker', diag.workerOrigin),
         checkCard(diag.builtCoreExists ? 'good' : 'warn', diag.builtCoreExists ? 'Built core ready' : 'Dev core mode', diag.builtCoreExists ? 'dist/index.js' : 'npm run dev:core'),
         checkCard('good', 'PDF/DOCX/XLSX preview', 'Built-in PDF.js, mammoth and workbook parser'),
         checkCard(libreOk ? 'good' : 'warn', 'Office fallback', diag.libreOfficeBin),
         checkCard('good', 'Data folder', diag.dataDir)
-      ].join('');
+      );
     }
 
     function renderStatus(status) {
@@ -636,7 +584,6 @@ function pageHtml() {
     document.getElementById('chooseData').onclick = () => api.chooseDataDir().then(renderStatus);
     document.getElementById('openWeb').onclick = () => api.openWeb();
     document.getElementById('openData').onclick = () => api.openData();
-    document.getElementById('openHealth').onclick = () => api.openHealth();
     api.status().then(renderStatus);
     api.start().then(renderStatus);
   </script>
@@ -671,8 +618,7 @@ ipcMain.handle('daemon:stop', () => stopDaemon());
 ipcMain.handle('daemon:restart', () => restartDaemon());
 ipcMain.handle('daemon:repair-previews', () => repairMissingPreviews());
 ipcMain.handle('daemon:status', () => status());
-ipcMain.handle('daemon:open-health', () => shell.openExternal(`http://127.0.0.1:${diagnostics().localPort}/health`));
-ipcMain.handle('daemon:open-web', () => shell.openExternal('https://docs.example.com'));
+ipcMain.handle('daemon:open-web', () => shell.openExternal(env('NORMALDOCS_FRONTEND_ORIGIN', 'https://docs.example.com')));
 ipcMain.handle('daemon:open-data', () => {
   mkdirSync(resolvedDataDir(), { recursive: true });
   return shell.openPath(resolvedDataDir());
@@ -696,8 +642,7 @@ if (!singleInstance) {
 }
 
 app.on('before-quit', () => {
-  quitting = true;
-  stopDaemon();
+  void stopDaemon();
 });
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

@@ -9,6 +9,7 @@ export interface Env {
   FRONTEND_ORIGIN: string;
   FRONTEND_ORIGINS?: string;
   COMMENTS_ORIGIN?: string;
+  AUTH_CENTRAL_ORIGIN?: string;
   R2_ACCOUNT_ID: string;
   R2_BUCKET_NAME: string;
   R2_ACCESS_KEY_ID: string;
@@ -18,7 +19,6 @@ export interface Env {
   DELETE_PIN_HASH?: string;
   PRINT_609_BASE_URL?: string;
   PRINT_609_HANDOFF_SECRET?: string;
-  COMMENTS_CALLBACK_SECRET?: string;
 }
 
 export interface Variables {

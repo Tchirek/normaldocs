@@ -1,16 +1,36 @@
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import { loadConfig } from './config/index.js';
 import { downloadOriginal } from './document-download/index.js';
-import { startLocalServer } from './local-server/index.js';
 import { generatePreview } from './preview-generator/index.js';
 import { uploadProcessingAssets, type ProcessingAsset } from './r2-upload/index.js';
 import { SyncClient, type ClaimedDocument } from './sync-client/index.js';
 
-async function processDocument(client: SyncClient, config: Awaited<ReturnType<typeof loadConfig>>, doc: ClaimedDocument): Promise<void> {
+type Config = Awaited<ReturnType<typeof loadConfig>>;
+
+async function processDocument(client: SyncClient, config: Config, doc: ClaimedDocument): Promise<void> {
+  let originalPath: string | null = null;
+  let renewing = false;
+  let leaseLost = false;
+  const renewTimer = setInterval(() => {
+    if (renewing || leaseLost) return;
+    renewing = true;
+    void client.renew(doc.id, doc.claimToken)
+      .catch((error) => {
+        if (error instanceof Error && error.message.includes('renew_failed:409')) leaseLost = true;
+        console.warn(`[normaldocs] lease renewal failed ${doc.id}`, error instanceof Error ? error.message : error);
+      })
+      .finally(() => {
+        renewing = false;
+      });
+  }, 60_000);
+
   try {
-    const originalPath = await downloadOriginal(config, client, doc);
+    originalPath = await downloadOriginal(config, client, doc);
     const preview = await generatePreview(config, originalPath, doc.id);
     const keys = previewKeys(doc.id, preview);
     await uploadProcessingAssets(config, doc.id, doc.claimToken, assetsForPreview(preview, keys));
+    if (leaseLost) throw new Error('claim_lost_during_processing');
     await client.confirm({
       documentId: doc.id,
       claimToken: doc.claimToken,
@@ -20,7 +40,6 @@ async function processDocument(client: SyncClient, config: Awaited<ReturnType<ty
       pageCount: preview.previewCount,
       aspectRatio: preview.aspectRatio,
       thumbKey: keys.thumbKey,
-      r2KeyWebPrefix: null,
       r2KeyPdf: keys.pdfKey,
       blurUpBase64: preview.blurUpBase64,
       textSummary: preview.textSummary,
@@ -30,7 +49,16 @@ async function processDocument(client: SyncClient, config: Awaited<ReturnType<ty
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[normaldocs] failed ${doc.id}`, message);
-    await client.fail(doc.id, doc.claimToken, message).catch((reportError) => console.error('[normaldocs] fail report failed', reportError));
+    if (!leaseLost) {
+      await client.fail(doc.id, doc.claimToken, message)
+        .catch((reportError) => console.error('[normaldocs] fail report failed', reportError));
+    }
+  } finally {
+    clearInterval(renewTimer);
+    await Promise.all([
+      originalPath ? rm(originalPath, { force: true }) : Promise.resolve(),
+      rm(path.join(config.dataDir, 'work', doc.id), { recursive: true, force: true })
+    ]).catch((error) => console.warn('[normaldocs] cleanup failed', error));
   }
 }
 
@@ -64,42 +92,29 @@ function assetsForPreview(
   return assets;
 }
 
-async function catchUp(client: SyncClient, config: Awaited<ReturnType<typeof loadConfig>>): Promise<void> {
-  const docs = await client.claim(2);
-  for (const doc of docs) await processDocument(client, config, doc);
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 async function main() {
   const config = await loadConfig();
-  startLocalServer(config);
   const client = new SyncClient(config);
   console.log(`[normaldocs] daemon online as ${config.deviceId}`);
-  let running = false;
-  const wake = async () => {
-    if (running) return;
-    running = true;
-    try {
-      await catchUp(client, config);
-    } catch (error) {
-      console.warn('[normaldocs] sync catch-up failed', error instanceof Error ? error.message : error);
-    } finally {
-      running = false;
-    }
-  };
-  try {
-    const repaired = await client.repairMissingPreviews();
-    if (repaired > 0) console.log(`[normaldocs] queued ${repaired} documents for preview repair`);
-  } catch (error) {
-    console.warn('[normaldocs] preview repair scan failed', error instanceof Error ? error.message : error);
-  }
-  await wake();
-  setInterval(() => void wake(), 30_000);
+  let retryDelay = 2_000;
+
   for (;;) {
     try {
-      await client.listen(() => void wake());
+      const [doc] = await client.claim();
+      retryDelay = 2_000;
+      if (!doc) {
+        await delay(8_000);
+        continue;
+      }
+      await processDocument(client, config, doc);
     } catch (error) {
-      console.warn('[normaldocs] sync stream reconnecting', error instanceof Error ? error.message : error);
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      console.warn('[normaldocs] polling failed', error instanceof Error ? error.message : error);
+      await delay(retryDelay);
+      retryDelay = Math.min(30_000, retryDelay * 2);
     }
   }
 }

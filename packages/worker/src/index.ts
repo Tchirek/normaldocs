@@ -3,7 +3,6 @@ import type { Env, Variables } from './types';
 import { corsHeaders } from './lib/cors';
 import { authRoute } from './routes/auth';
 import { commentsRoute } from './routes/comments';
-import { commentsCallbackRoute } from './routes/comments-callback';
 import { documentsRoute } from './routes/documents';
 import { downloadRoute, previewRoute } from './routes/download';
 import { likesRoute } from './routes/likes';
@@ -11,6 +10,7 @@ import { printRoute } from './routes/print';
 import { syncRoute } from './routes/sync';
 import { uploadRoute } from './routes/upload';
 import { ValidationError } from './lib/validation';
+import { runMaintenance } from './lib/maintenance';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -35,7 +35,6 @@ app.route('/api/download', downloadRoute);
 app.route('/api/preview', previewRoute);
 app.route('/api/likes', likesRoute);
 app.route('/api/sync', syncRoute);
-app.route('/api/comments-callback', commentsCallbackRoute);
 app.route('/api/comment', commentsRoute);
 app.route('/api/print', printRoute);
 app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));
@@ -50,4 +49,9 @@ app.onError((error, c) => {
 });
 app.notFound((c) => c.json({ error: 'not_found' }, 404));
 
-export default app;
+export default {
+  fetch: app.fetch,
+  scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runMaintenance(env));
+  }
+};

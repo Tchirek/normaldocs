@@ -1,11 +1,12 @@
 import { Hono } from 'hono';
 import type { Env, Variables } from '../types';
 import { constantTimeEqual, randomToken, sha256Hex } from '../lib/security';
+import { enforceRateLimit } from '../lib/rate-limit';
 import { readJsonRecord, stringField } from '../lib/validation';
 
 export const authRoute = new Hono<{ Bindings: Env; Variables: Variables }>();
 
-const DELETE_TOKEN_TTL_SECONDS = 60 * 60 * 8;
+const DELETE_TOKEN_TTL_SECONDS = 30 * 60;
 
 function configuredHash(env: Env): string | null {
   const value = env.DELETE_PIN_HASH?.trim();
@@ -14,6 +15,8 @@ function configuredHash(env: Env): string | null {
 }
 
 authRoute.post('/delete', async (c) => {
+  const limited = await enforceRateLimit(c.env, c.req.raw, 'delete-auth', 5, 15 * 60);
+  if (limited) return limited;
   const hash = configuredHash(c.env);
   if (!hash) return c.json({ error: 'delete_auth_not_configured' }, 503);
   const body = await readJsonRecord(c.req.raw);

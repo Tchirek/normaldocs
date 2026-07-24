@@ -37,7 +37,6 @@ export interface DocumentItem {
   previewPdfUrl: string | null;
   blurUpBase64: string | null;
   thumbUrl: string | null;
-  webPages: string[];
   downloadUrl: string;
   tags: string[];
   folderId: string | null;
@@ -56,4 +55,4 @@ export interface DocumentListResponse {
   total: number;
 }
 
-export type LightboxPhase = 'closed' | 'opening' | 'reader-loading' | 'open' | 'closing' | 'handoff';
+export type LightboxPhase = 'closed' | 'opening' | 'open' | 'closing';

@@ -1,50 +1,54 @@
-# Architecture & operations
-
-NormalDocs is a document-sharing sibling of NormalPics. It reuses the same
-shape: browser-to-R2 uploads, D1 metadata, and a local daemon that does the
-heavy document conversion over outbound HTTPS.
-
-## Tiers
+# Architecture and operations
 
 ```text
-Browser  ->  Worker (Hono: D1 + R2 + KV)  ->  R2 (originals)
-                      |                          ^
-                      v                          |
-                     D1 (metadata)          local daemon  -> PDF / preview assets
+Browser ── signed PUT ──> R2 originals
+   │                       ▲
+   └──────> Worker ────────┤
+              │            │
+              v            │
+             D1       local daemon
+          metadata      previews
 ```
 
-| Package | Responsibility |
-|---------|----------------|
-| `packages/frontend` | React + Vite + Tailwind document gallery and viewer. |
-| `packages/worker` | Hono on Cloudflare Workers with D1, R2, and KV; accounts, metadata, and the SicSic comments callback. |
-| `packages/daemon` | Node/Electron preview processor using PDF.js, mammoth, read-excel-file, and Sharp, with an optional bundled LibreOffice fallback for PPT/PPTX and legacy Office files. |
+## Ownership
 
-Comments are loaded through the independent SicSic iframe boundary.
+| Component | Responsibility |
+| --- | --- |
+| Frontend | Library, upload, viewer, selection, and iframe boundary. |
+| Worker | Authorization, metadata, upload sessions, leases, rate limits, and R2 mediation. |
+| D1 | Document/comment facts, claims, rate-limit state, and durable R2 deletion jobs. |
+| R2 | Original files and generated preview assets. |
+| Daemon | One leased conversion at a time, lease renewal, streaming transfers, and local cleanup. |
 
-## Upload & preview flow
+## Upload and conversion
 
-1. The browser uploads the original document to R2 via a signed URL from the
-   Worker.
-2. The Worker records metadata in D1.
-3. The local daemon pulls new documents, renders previews/PDFs (PDF.js, mammoth,
-   read-excel-file, Sharp; LibreOffice for PPT/legacy formats), and confirms
-   state back to the Worker.
+1. The browser creates a short-lived upload session and receives a presigned R2
+   URL plus an independent session token.
+2. R2 receives the original. The Worker verifies the actual stored size before
+   transitioning the document to `pending`.
+3. The daemon atomically claims one pending document. Long conversions renew
+   the lease every minute.
+4. Every generated key is constrained to the claimed document and checked
+   against a type-specific size limit. Confirmation verifies required objects.
+5. The daemon removes its download and work directory in `finally`.
 
-## Configuration & secrets
+Failed documents require an explicit retry; they are not automatically claimed.
 
-Non-secret origins live in `.env.example` and `packages/worker/wrangler.toml`
-with placeholder domains (`docs.example.com`, `api.docs.example.com`). Secrets are
-read from `.dev.vars` locally (see
-[../packages/worker/.dev.vars.example](../packages/worker/.dev.vars.example)) and
-from `wrangler secret put` in production: `JWT_SECRET`, `DAEMON_SECRET`,
-`COMMENTS_CALLBACK_SECRET`, and the delete-PIN hash.
+## Deletion and rollback
 
-## Deployment
+Document deletion registers a durable D1 cleanup job in the same batch that
+removes metadata. R2 cleanup runs asynchronously and is retried by scheduled
+maintenance. A transient R2 error can therefore leave only a recoverable orphan,
+never a visible database row whose source file was already destroyed.
 
-- **Worker:** `npm run build:worker` then `wrangler deploy` from `packages/worker`.
-- **Frontend:** `npm run build:frontend` then deploy `packages/frontend/dist`.
-- **Daemon:** packaged from `packages/daemon`; the bundled LibreOffice vendor
-  directory is excluded from the repo and provisioned per machine.
+Migration `0004` predates the rollback discipline and removed the obsolete
+`editor_sessions` table. Migrations from `0008` onward are additive so an
+archived Worker version remains deployable during the production rollback
+window.
 
-Secrets stay in `.dev.vars` (local) and `wrangler secret put` (production); never
-commit a real `.dev.vars` or `.env`.
+## Secrets
+
+Tracked files contain placeholders only. Worker secrets use Wrangler secret
+bindings; the portable daemon receives an ignored private config at packaging
+time. The daemon secret grants processing access and must never be included in
+a public binary.

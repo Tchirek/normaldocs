@@ -14,33 +14,42 @@ interface Props {
   onPrint: () => Promise<void> | void;
 }
 
-export function SelectionBar({ visible, count, total, deleteDisabled = false, printVisible, onClear, onSelectAll, onDownload, onDelete, onPrint }: Props) {
-  const timerRef = useRef<number | null>(null);
-  const firedRef = useRef(false);
+export function SelectionBar({
+  visible,
+  count,
+  total,
+  deleteDisabled = false,
+  printVisible,
+  onClear,
+  onSelectAll,
+  onDownload,
+  onDelete,
+  onPrint
+}: Props) {
+  const deleteTimerRef = useRef<number | null>(null);
+  const deleteFiredRef = useRef(false);
   const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
     if (!printVisible) setPrinting(false);
   }, [printVisible]);
 
-  const clearTimer = () => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    timerRef.current = null;
+  const cancelDeleteHold = () => {
+    if (deleteTimerRef.current !== null) window.clearTimeout(deleteTimerRef.current);
+    deleteTimerRef.current = null;
   };
+
+  useEffect(() => cancelDeleteHold, []);
 
   const beginDeleteHold = () => {
     if (deleteDisabled || count === 0) return;
-    firedRef.current = false;
-    clearTimer();
-    timerRef.current = window.setTimeout(() => {
-      firedRef.current = true;
+    deleteFiredRef.current = false;
+    cancelDeleteHold();
+    deleteTimerRef.current = window.setTimeout(() => {
+      deleteFiredRef.current = true;
       onDelete();
-      clearTimer();
+      cancelDeleteHold();
     }, 3000);
-  };
-
-  const endDeleteHold = () => {
-    clearTimer();
   };
 
   const handlePrint = async () => {
@@ -63,15 +72,17 @@ export function SelectionBar({ visible, count, total, deleteDisabled = false, pr
         aria-label="Print at 609"
         title="Print at 609"
       >
-        {printing ? <LoaderCircle className="spin-icon" size={20} strokeWidth={2.05} /> : <Printer size={20} strokeWidth={2.05} />}
+        {printing
+          ? <LoaderCircle className="spin-icon" size={20} strokeWidth={2.05} />
+          : <Printer size={20} strokeWidth={2.05} />}
       </button>
       <div id="selection-bar" aria-label="Selection toolbar">
         <button
           className="selection-count"
           type="button"
           onClick={onSelectAll}
-          title={count === total && total > 0 ? 'Restore previous selection' : 'Select all'}
-          aria-label={count === total && total > 0 ? 'Clear selected all state' : 'Select all documents'}
+          title={count > 0 && count === total ? 'Restore previous selection' : 'Select loaded documents'}
+          aria-label="Toggle all loaded documents"
         >
           <span className="selection-count-current">{count}</span>
           <span className="selection-count-total">{total}</span>
@@ -83,19 +94,19 @@ export function SelectionBar({ visible, count, total, deleteDisabled = false, pr
           className="selection-action selection-close-action"
           type="button"
           onPointerDown={beginDeleteHold}
-          onPointerUp={endDeleteHold}
-          onPointerCancel={endDeleteHold}
-          onPointerLeave={endDeleteHold}
+          onPointerUp={cancelDeleteHold}
+          onPointerCancel={cancelDeleteHold}
+          onPointerLeave={cancelDeleteHold}
           onClick={(event) => {
-            if (firedRef.current) {
+            if (deleteFiredRef.current) {
               event.preventDefault();
-              firedRef.current = false;
+              deleteFiredRef.current = false;
               return;
             }
             onClear();
           }}
           aria-label="Exit selection"
-          title="Hold for 3 seconds to delete"
+          title="Exit selection (hold for 3 seconds to delete)"
         >
           <X size={18} strokeWidth={2.2} />
         </button>

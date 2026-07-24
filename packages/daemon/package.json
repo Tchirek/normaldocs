@@ -12,25 +12,25 @@
     "private:config": "node scripts/write-private-config.cjs",
     "build": "tsc && node scripts/copy-electron.cjs",
     "gui": "npm run build && electron dist/electron/main.cjs",
-    "package:win": "npm run private:config && npm run build && electron-builder --win portable",
+    "package:win": "npm run vendor:libreoffice:win && npm run private:config && npm run build && electron-builder --win portable",
     "start": "node --enable-source-maps dist/index.js"
   },
   "dependencies": {
-    "@napi-rs/canvas": "^1.0.0",
+    "@napi-rs/canvas": "^1.0.2",
     "dotenv": "^16.4.7",
     "mammoth": "^1.12.0",
-    "pdfjs-dist": "^6.0.227",
-    "read-excel-file": "^9.2.0",
-    "sanitize-html": "^2.17.5",
+    "pdfjs-dist": "^6.1.200",
+    "read-excel-file": "^9.3.1",
+    "sanitize-html": "^2.17.6",
     "sharp": "^0.33.5",
     "word-extractor": "^1.0.4"
   },
   "devDependencies": {
-    "@types/node": "^22.10.2",
+    "@types/node": "^22.20.1",
     "@types/sanitize-html": "^2.16.1",
-    "electron": "39.2.7",
+    "electron": "39.8.10",
     "electron-builder": "^26.15.3",
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.1",
     "typescript": "^5.7.2"
   },
   "main": "dist/electron/main.cjs",

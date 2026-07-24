@@ -23,11 +23,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export async function listDocuments(cursor: number | null, q: string): Promise<DocumentListResponse> {
+export async function listDocuments(cursor: number | null, q: string, signal?: AbortSignal): Promise<DocumentListResponse> {
   const params = new URLSearchParams({ limit: '36' });
   if (cursor) params.set('cursor', String(cursor));
   if (q.trim()) params.set('q', q.trim());
-  return request<DocumentListResponse>(`/api/documents?${params}`);
+  return request<DocumentListResponse>(`/api/documents?${params}`, { signal });
 }
 
 export async function retryDocument(id: string): Promise<void> {
@@ -53,35 +53,49 @@ export interface UploadHooks {
 
 export async function uploadDocument(file: File, hooks: UploadHooks = {}): Promise<DocumentItem> {
   let optimistic: DocumentItem | null = null;
-  const signed = await request<{ documentId: string; uploadUrl: string; mimeType: string; expiresIn: number }>('/api/upload/sign', {
+  const signed = await request<{
+    documentId: string;
+    uploadUrl: string;
+    uploadToken: string;
+    mimeType: string;
+    expiresIn: number;
+  }>('/api/upload/sign', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ filename: file.name, mimeType: file.type || 'application/octet-stream', sizeBytes: file.size })
   });
   optimistic = optimisticDocument(file, signed.documentId, signed.mimeType);
   hooks.onOptimistic?.(optimistic);
+  let accepted = false;
   try {
     const directUploaded = await uploadOriginalBytes(file, signed);
     if (!directUploaded) {
       await request('/api/upload/notify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Upload-Token': signed.uploadToken },
         body: JSON.stringify({ documentId: signed.documentId })
       });
     }
-    const detail = await request<{ item: DocumentItem }>(`/api/documents/${encodeURIComponent(signed.documentId)}`);
-    return detail.item;
+    accepted = true;
+    try {
+      const detail = await request<{ item: DocumentItem }>(`/api/documents/${encodeURIComponent(signed.documentId)}`);
+      return detail.item;
+    } catch {
+      return { ...optimistic, status: 'pending' };
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'upload_failed';
-    await reportUploadFailure(signed.documentId, message).catch(() => undefined);
-    hooks.onFailed?.({ ...optimistic, status: 'failed', errorMessage: message });
+    if (!accepted) {
+      await reportUploadFailure(signed.documentId, signed.uploadToken, message).catch(() => undefined);
+      hooks.onFailed?.({ ...optimistic, status: 'failed', errorMessage: message });
+    }
     throw error;
   }
 }
 
 async function uploadOriginalBytes(
   file: File,
-  signed: { documentId: string; uploadUrl: string; mimeType: string }
+  signed: { documentId: string; uploadUrl: string; uploadToken: string; mimeType: string }
 ): Promise<boolean> {
   let r2Status = 'network';
   try {
@@ -100,6 +114,7 @@ async function uploadOriginalBytes(
     method: 'PUT',
     headers: {
       'Content-Type': signed.mimeType,
+      'X-Upload-Token': signed.uploadToken,
       'X-Viewer-Id': getViewerId()
     },
     body: file
@@ -108,10 +123,10 @@ async function uploadOriginalBytes(
   return true;
 }
 
-async function reportUploadFailure(documentId: string, message: string): Promise<void> {
+async function reportUploadFailure(documentId: string, uploadToken: string, message: string): Promise<void> {
   await request('/api/upload/fail', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Upload-Token': uploadToken },
     body: JSON.stringify({ documentId, message })
   });
 }
@@ -145,7 +160,6 @@ export async function deleteDocument(id: string): Promise<void> {
 
 export async function createPrintHandoff(documentId: string) {
   return request<{
-    token: string;
     handoffToken: string;
     printOrigin: string;
     defaultMode: 'color';
@@ -173,7 +187,6 @@ function optimisticDocument(file: File, id: string, mimeType: string): DocumentI
     previewPdfUrl: null,
     blurUpBase64: null,
     thumbUrl: null,
-    webPages: [],
     downloadUrl: `/api/download/${id}`,
     tags: [],
     folderId: null,

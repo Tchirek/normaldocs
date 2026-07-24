@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Download, Heart, LoaderCircle, MessageCircle, Printer, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { absoluteApiUrl, setLike } from '../../lib/api';
+import { printErrorText } from '../../lib/errors';
 import { displayFilename, prettyBytes } from '../../lib/filename';
 import type { DocumentItem, LightboxPhase } from '../../types/document';
 import { CommentsFrame } from '../comments/CommentsFrame';
@@ -21,7 +22,6 @@ interface Props {
   onPatched: (item: DocumentItem) => void;
   onNotice?: (message: string) => void;
 }
-
 type DragMode = 'pending' | 'switch' | 'close';
 type GestureState = {
   id: number;
@@ -63,6 +63,9 @@ export function Lightbox({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const readerRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(
+    document.activeElement instanceof HTMLElement ? document.activeElement : null
+  );
   const openAnimationStartedRef = useRef(false);
   const closeAnimationStartedRef = useRef(false);
   const callbacksRef = useRef({ onOpened, onClosed });
@@ -122,6 +125,14 @@ export function Lightbox({
   useEffect(() => {
     slidesRef.current = slides;
   }, [slides]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => overlayRef.current?.focus());
+    return () => {
+      cancelAnimationFrame(frame);
+      restoreFocusRef.current?.focus({ preventScroll: true });
+    };
+  }, []);
 
   useEffect(() => {
     const updateViewportWidth = () => {
@@ -620,7 +631,7 @@ export function Lightbox({
       onPatched({ ...item, likedByMe: result.likedByMe, likeCount: result.likeCount });
     } catch {
       onPatched({ ...item, ...previous });
-      onNotice?.('喜欢状态更新失败，请稍后再试。');
+      onNotice?.('Unable to update like. Please try again.');
     } finally {
       setLikePending(false);
     }
@@ -637,11 +648,55 @@ export function Lightbox({
     }
   };
 
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (commentsOpenRef.current) setCommentsOpen(false);
+      else onCloseRef.current();
+      return;
+    }
+    const target = event.target as HTMLElement;
+    const acceptsText = target.matches('input, textarea, select, [contenteditable="true"]');
+    if (!acceptsText && !commentsOpenRef.current && event.key === 'ArrowLeft' && previousItem) {
+      event.preventDefault();
+      onSwitchRef.current?.(-1);
+      return;
+    }
+    if (!acceptsText && !commentsOpenRef.current && event.key === 'ArrowRight' && nextItem) {
+      event.preventDefault();
+      onSwitchRef.current?.(1);
+      return;
+    }
+    if (event.key !== 'Tab' || !overlayRef.current) return;
+    const focusable = Array.from(overlayRef.current.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter((element) => !element.closest('[aria-hidden="true"]'));
+    if (focusable.length === 0) {
+      event.preventDefault();
+      overlayRef.current.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
     <div
       ref={overlayRef}
       id="lightbox"
       className={`visible phase-${phase}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Preview ${displayFilename(item.filename)}`}
+      tabIndex={-1}
+      onKeyDown={handleKeyDown}
       onPointerDown={(event) => {
         if (event.pointerType === 'touch') return;
         if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -703,10 +758,10 @@ export function Lightbox({
 
       {onSwitch && (
         <>
-          <button className="icon-btn lightbox-nav lightbox-prev lightbox-control" type="button" onClick={() => onSwitch(-1)} aria-label="Previous">
+          <button className="icon-btn lightbox-nav lightbox-prev lightbox-control" type="button" onClick={() => onSwitch(-1)} disabled={!previousItem} aria-label="Previous">
             <ChevronLeft size={22} strokeWidth={1.9} />
           </button>
-          <button className="icon-btn lightbox-nav lightbox-next lightbox-control" type="button" onClick={() => onSwitch(1)} aria-label="Next">
+          <button className="icon-btn lightbox-nav lightbox-next lightbox-control" type="button" onClick={() => onSwitch(1)} disabled={!nextItem} aria-label="Next">
             <ChevronRight size={22} strokeWidth={1.9} />
           </button>
         </>
@@ -776,14 +831,4 @@ function previewCountLabel(item: DocumentItem): string {
   if (item.previewKind === 'docx-html') return 'HTML preview';
   if (item.previewKind === 'pptx-pdf') return `${count} slides`;
   return `${count} pages`;
-}
-
-function printErrorText(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  if (message.includes('print_handoff_not_configured')) return '打印服务还没有配置 609 handoff secret。';
-  if (message.includes('document_not_ready')) return '文档预览还没有准备好，稍后再试。';
-  if (message.includes('print_session_failed')) return '609 打印会话创建失败。';
-  if (message.includes('print_upload_failed')) return '发送到 609 的文件上传失败。';
-  if (message.includes('print_notify_failed')) return '609 打印通知失败。';
-  return '发送到 609 失败，请稍后重试。';
 }

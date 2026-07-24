@@ -5,16 +5,21 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "build": "tsc --noEmit"
+    "build": "tsc --noEmit",
+    "test": "node test-byte-range.mjs && node test-search.mjs && npm run test:typecheck && npm run test:integration",
+    "test:typecheck": "tsc --noEmit -p test/tsconfig.json",
+    "test:integration": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "aws4fetch": "^1.0.20",
-    "hono": "^4.6.16",
-    "nanoid": "^5.0.9"
+    "hono": "^4.12.30",
+    "nanoid": "^5.1.16"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20250601.0",
+    "@cloudflare/vitest-pool-workers": "^0.18.4",
+    "@cloudflare/workers-types": "^4.20260702.1",
     "typescript": "^5.8.3",
-    "wrangler": "^4.100.0"
+    "vitest": "^4.1.10",
+    "wrangler": "^4.110.0"
   }
 }

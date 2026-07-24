@@ -3,6 +3,7 @@ main = "src/index.ts"
 compatibility_date = "2025-01-01"
 workers_dev = true
 preview_urls = true
+triggers = { crons = ["*/10 * * * *"] }
 
 routes = [
   { pattern = "docs.example.com", custom_domain = true },
@@ -22,16 +23,17 @@ bucket_name = "normaldocs"
 [[d1_databases]]
 binding = "DB"
 database_name = "normaldocs"
-database_id = "6d4baf34-a18f-4821-a516-aa05ced21af6"
+database_id = "00000000-0000-0000-0000-000000000000"
 
 [[kv_namespaces]]
 binding = "KV"
-id = "51657c75add34a28a2e0c6a35f306588"
+id = "00000000000000000000000000000000"
 
 [vars]
 FRONTEND_ORIGIN = "https://docs.example.com"
-FRONTEND_ORIGINS = "https://docs.example.com,http://localhost:5173"
+FRONTEND_ORIGINS = "https://docs.example.com,http://localhost:5174"
 COMMENTS_ORIGIN = "https://comments.pics.example.com"
+AUTH_CENTRAL_ORIGIN = "https://api.pics.example.com"
 R2_ACCOUNT_ID = "your-account-id"
 R2_BUCKET_NAME = "normaldocs"
 PRINT_609_BASE_URL = "https://print.example.com"

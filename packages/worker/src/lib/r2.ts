@@ -9,7 +9,6 @@ function aws(env: Env): AwsClient {
     region: 'auto'
   });
 }
-
 function objectUrl(env: Env, key: string, expires?: number): string {
   const url = new URL(`https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${env.R2_BUCKET_NAME}/${encodeURIComponent(key).replace(/%2F/g, '/')}`);
   if (expires) url.searchParams.set('X-Amz-Expires', String(expires));
@@ -20,14 +19,6 @@ export async function presignedPut(env: Env, key: string, contentType: string, e
   const signed = await aws(env).sign(objectUrl(env, key, expires), {
     method: 'PUT',
     headers: { 'Content-Type': contentType },
-    aws: { signQuery: true }
-  });
-  return signed.url;
-}
-
-export async function presignedGet(env: Env, key: string, expires = 600): Promise<string> {
-  const signed = await aws(env).sign(objectUrl(env, key, expires), {
-    method: 'GET',
     aws: { signQuery: true }
   });
   return signed.url;
