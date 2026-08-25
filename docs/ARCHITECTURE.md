@@ -34,6 +34,14 @@ Browser ── signed PUT ──> R2 originals
 
 Failed documents require an explicit retry; they are not automatically claimed.
 
+## Anonymous view counting
+
+List, search, and detail reads do not create an anonymous identifier. Opening a
+ready document also sends a view-count mutation; that operation creates or
+reuses a cryptographically random, session-scoped viewer ID so likes, comments,
+and views can be deduplicated within the current tab session. The ID is kept in
+`sessionStorage`, not as a persistent device identity.
+
 ## Deletion and rollback
 
 Document deletion registers a durable D1 cleanup job in the same batch that
