@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getViewerId } from '../../lib/viewer';
+import { peekSessionViewerId } from '../../lib/viewer';
 
 const COMMENTS_ORIGIN = import.meta.env.VITE_NORMALDOCS_COMMENTS_ORIGIN || 'https://comments.pics.example.com';
 
@@ -39,7 +39,13 @@ export function CommentsFrame({ documentId, visible, onClose }: { documentId: st
 
   useEffect(() => {
     if (!visible || !frameRef.current?.contentWindow) return;
-    frameRef.current.contentWindow.postMessage({ type: 'normalpics:context', imageId: documentId, documentId, viewerId: getViewerId() }, COMMENTS_ORIGIN);
+    const viewerId = peekSessionViewerId();
+    frameRef.current.contentWindow.postMessage({
+      type: 'normalpics:context',
+      imageId: documentId,
+      documentId,
+      ...(viewerId ? { viewerId } : {})
+    }, COMMENTS_ORIGIN);
   }, [documentId, frameReady, visible]);
 
   if (!rendered) return null;
@@ -59,8 +65,14 @@ export function CommentsFrame({ documentId, visible, onClose }: { documentId: st
         allow="clipboard-write"
         loading="eager"
         onLoad={() => {
+          const viewerId = peekSessionViewerId();
           frameRef.current?.contentWindow?.postMessage(
-            { type: 'normalpics:context', imageId: documentId, documentId, viewerId: getViewerId() },
+            {
+              type: 'normalpics:context',
+              imageId: documentId,
+              documentId,
+              ...(viewerId ? { viewerId } : {})
+            },
             COMMENTS_ORIGIN
           );
         }}

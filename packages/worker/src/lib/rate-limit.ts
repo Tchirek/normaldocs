@@ -14,8 +14,7 @@ export async function enforceRateLimit(
 ): Promise<Response | null> {
   const ip = request.headers.get('CF-Connecting-IP')?.trim();
   const viewer = viewerIdFromHeader(request);
-  const userAgent = request.headers.get('User-Agent')?.slice(0, 120) || 'unknown';
-  const subject = ip ? `ip:${ip}` : viewer ? `viewer:${viewer}` : `local:${userAgent}`;
+  const subject = ip ? `ip:${ip}` : viewer ? `viewer:${viewer}` : 'anonymous';
   const key = `${scope}:${await hmacHex(env.JWT_SECRET, subject)}`;
   const now = Date.now();
   const expiresAt = now + windowSeconds * 1000;

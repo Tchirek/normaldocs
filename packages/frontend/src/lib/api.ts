@@ -1,5 +1,5 @@
 import type { DocumentItem, DocumentListResponse } from '../types/document';
-import { getViewerId } from './viewer';
+import { peekSessionViewerId, requireSessionViewerId } from './viewer';
 
 const API_ORIGIN = import.meta.env.VITE_NORMALDOCS_API_ORIGIN || '';
 const DELETE_TOKEN_KEY = 'normaldocs_delete_token';
@@ -8,13 +8,17 @@ function apiUrl(path: string): string {
   return `${API_ORIGIN}${path}`;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, viewerMode: 'peek' | 'require' | null = null): Promise<T> {
+  const headers = new Headers(init?.headers);
+  const viewerId = viewerMode === 'require'
+    ? requireSessionViewerId()
+    : viewerMode === 'peek'
+      ? peekSessionViewerId()
+      : '';
+  if (viewerId) headers.set('X-Viewer-Id', viewerId);
   const response = await fetch(apiUrl(path), {
     ...init,
-    headers: {
-      'X-Viewer-Id': getViewerId(),
-      ...(init?.headers || {})
-    }
+    headers
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -27,7 +31,7 @@ export async function listDocuments(cursor: number | null, q: string, signal?: A
   const params = new URLSearchParams({ limit: '36' });
   if (cursor) params.set('cursor', String(cursor));
   if (q.trim()) params.set('q', q.trim());
-  return request<DocumentListResponse>(`/api/documents?${params}`, { signal });
+  return request<DocumentListResponse>(`/api/documents?${params}`, { signal }, 'peek');
 }
 
 export async function retryDocument(id: string): Promise<void> {
@@ -39,11 +43,11 @@ export async function setLike(id: string, liked: boolean): Promise<{ likedByMe: 
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ liked })
-  });
+  }, 'require');
 }
 
 export async function recordDocumentView(id: string): Promise<{ counted: boolean; viewCount: number }> {
-  return request(`/api/documents/${encodeURIComponent(id)}/view`, { method: 'POST' });
+  return request(`/api/documents/${encodeURIComponent(id)}/view`, { method: 'POST' }, 'require');
 }
 
 export interface UploadHooks {
@@ -114,8 +118,7 @@ async function uploadOriginalBytes(
     method: 'PUT',
     headers: {
       'Content-Type': signed.mimeType,
-      'X-Upload-Token': signed.uploadToken,
-      'X-Viewer-Id': getViewerId()
+      'X-Upload-Token': signed.uploadToken
     },
     body: file
   });
