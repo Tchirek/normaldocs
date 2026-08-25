@@ -17,7 +17,7 @@
     "build:worker": "npm --workspace packages/worker run build",
     "build:daemon": "npm --workspace packages/daemon run build",
     "build:all": "npm run build:worker && npm run build:frontend && npm run build:daemon",
-    "test": "npm --workspace packages/worker test",
+    "test": "npm --workspace packages/frontend test && npm --workspace packages/worker test",
     "dev:frontend": "npm --workspace packages/frontend run dev",
     "dev:worker": "npm --workspace packages/worker run dev",
     "dev:daemon": "npm --workspace packages/daemon run dev"

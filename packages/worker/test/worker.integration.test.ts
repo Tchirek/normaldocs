@@ -45,6 +45,62 @@ async function insertDocument(
 }
 
 describe('worker state transitions', () => {
+  it('serves document and comment reads without a viewer header', async () => {
+    const documentId = 'anonymous-read-0001';
+    await insertDocument(documentId, 'pending');
+
+    const list = await request('/api/documents');
+    expect(list.status).toBe(200);
+    const listBody = await list.json() as { items: Array<{ id: string; likedByMe: boolean }> };
+    expect(listBody.items).toContainEqual(expect.objectContaining({ id: documentId, likedByMe: false }));
+
+    const detail = await request(`/api/documents/${documentId}`);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({ item: { id: documentId, likedByMe: false } });
+
+    const comments = await request(`/api/comment?documentId=${documentId}`);
+    expect(comments.status).toBe(200);
+    expect(await comments.json()).toMatchObject({ items: [], commentedByMe: false });
+
+    await testEnv.DB.prepare('DELETE FROM documents WHERE id = ?').bind(documentId).run();
+  });
+
+  it('keeps document likes and view deduplication scoped to one viewer session', async () => {
+    const documentId = 'session-state-0001';
+    const viewerId = 'session-viewer-000001';
+    await insertDocument(documentId, 'pending');
+    await testEnv.DB.prepare("UPDATE documents SET status = 'ready' WHERE id = ?").bind(documentId).run();
+
+    const like = await request(`/api/likes/${documentId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Viewer-Id': viewerId },
+      body: JSON.stringify({ liked: true })
+    });
+    expect(like.status).toBe(200);
+
+    const firstView = await request(`/api/documents/${documentId}/view`, {
+      method: 'POST',
+      headers: { 'X-Viewer-Id': viewerId }
+    });
+    expect(await firstView.json()).toMatchObject({ counted: true, viewCount: 1 });
+    const repeatedView = await request(`/api/documents/${documentId}/view`, {
+      method: 'POST',
+      headers: { 'X-Viewer-Id': viewerId }
+    });
+    expect(await repeatedView.json()).toMatchObject({ counted: false, viewCount: 1 });
+
+    const sameSession = await request(`/api/documents/${documentId}`, {
+      headers: { 'X-Viewer-Id': viewerId }
+    });
+    expect(await sameSession.json()).toMatchObject({ item: { likedByMe: true, viewCount: 1 } });
+    const freshSession = await request(`/api/documents/${documentId}`);
+    expect(await freshSession.json()).toMatchObject({ item: { likedByMe: false, viewCount: 1 } });
+
+    await testEnv.DB.prepare('DELETE FROM document_likes WHERE document_id = ?').bind(documentId).run();
+    await testEnv.DB.prepare('DELETE FROM document_views WHERE document_id = ?').bind(documentId).run();
+    await testEnv.DB.prepare('DELETE FROM documents WHERE id = ?').bind(documentId).run();
+  });
+
   it('returns the atomic rate-limit count under concurrency', async () => {
     const responses = await Promise.all(Array.from({ length: 12 }, () => request(
       '/api/documents/missing-rate-limit/retry',
